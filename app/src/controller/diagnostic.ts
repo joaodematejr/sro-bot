@@ -5,7 +5,11 @@
 
 // Arquivos da pasta de dados que entram. Os .bin (senha, token, chave), a VPN e
 // os caches ficam de fora.
-export const DIAG_FILES = ["settings.json", "login-profile.json", "ai.json", "telegram.json", "booster.json", "qigong-asks.json"];
+export const DIAG_FILES = [
+  "settings.json", "login-profile.json", "ai.json", "telegram.json", "booster.json", "qigong-asks.json",
+  // Os da conta da Europa (gameFileName).
+  "login-profile-eu.json", "booster-eu.json", "qigong-asks-eu.json",
+];
 
 const SECRET_KEY = /pass|pwd|senha|token|secret|apikey|api_key|cookie|account|chat|^key$/i;
 

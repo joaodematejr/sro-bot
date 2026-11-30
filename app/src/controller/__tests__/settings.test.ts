@@ -7,6 +7,8 @@ import {
   DEFAULT_SETTINGS,
   focusedPackage,
   gameChecks,
+  gameFileName,
+  gameStorageKey,
   gamePackage,
   libDirFromPmPath,
   normalizeSettings,
@@ -163,4 +165,20 @@ test("Testar conexao lista os dois APKs e so o selecionado pode falhar", () => {
   assert.deepEqual(miss.map((c) => c.ok), [true, false]);
   assert.equal(miss[1].detail, "com.hive.silkroad nao instalado (selecionado: o bot usa este)");
   assert.deepEqual(gameChecks("global", { global: true, eu: false }).map((c) => c.ok), [true, true]);
+});
+
+// Conta e chars da Europa nao sao os do Global: arquivos e chaves separados,
+// com o Global nos nomes antigos (o que ja estava salvo continua valendo).
+test("gameFileName separa os arquivos da Europa e mantem os do Global", () => {
+  assert.equal(gameFileName("login-profile.json", "global"), "login-profile.json");
+  assert.equal(gameFileName("login-profile.json", "eu"), "login-profile-eu.json");
+  assert.equal(gameFileName("login-cred.bin", "eu"), "login-cred-eu.bin");
+  assert.equal(gameFileName("semext", "eu"), "semext-eu");
+});
+
+test("gameStorageKey prefixa as configs da Europa e deixa as do app", () => {
+  assert.equal(gameStorageKey("trainConfig", "global"), "trainConfig");
+  assert.equal(gameStorageKey("trainConfig", "eu"), "eu:trainConfig");
+  assert.equal(gameStorageKey("mapZoom", "eu"), "mapZoom");
+  assert.equal(gameStorageKey("activeGame", "eu"), "activeGame");
 });

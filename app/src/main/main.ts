@@ -26,7 +26,7 @@ import {
   stopGame,
 } from "./inject";
 import { type GameState, reconnectPlan } from "../controller/libstate";
-import { type AppSettings, consolePath, normalizeSettings, otherGameText, resolveAdb, serialFor } from "../controller/settings";
+import { type AppSettings, consolePath, gameFileName, normalizeSettings, otherGameText, resolveAdb, serialFor } from "../controller/settings";
 import { adbBin, setAdbBin, setEmulator } from "./adbbin";
 import { chatChannelId, chatSendCheck, parseTzOffset, readChatChannel, sayBody } from "../controller/chat";
 import { parseBufs } from "../controller/charstatus";
@@ -47,7 +47,7 @@ import type { CardAlbumConfig } from "../controller/cardalbum";
 import { getLastAlbumSnapshot, previewCardAlbum, runCardAlbum, setCardAlbumDir, stopCardAlbum } from "./cardalbum";
 import { runActChests } from "./actchest";
 import { runFreebies } from "./freebies";
-import { runGuildHallCheck, runQigongAccept, runQigongRequest, setQigongDir, setQigongObjvReader } from "./qigong";
+import { runGuildHallCheck, runQigongAccept, runQigongRequest, setQigongFile, setQigongObjvReader } from "./qigong";
 import { pauseTrain, runTrain, stopTrain } from "./train";
 import {
   channelBody,
@@ -61,10 +61,10 @@ import {
 } from "../controller/world";
 import { gameIps, pingIp, setVpnDir, vpnDisable, vpnEnable, vpnHealth, vpnStatus } from "./vpn";
 import { noProbeText, probeIp } from "../controller/vpn";
-import { hasCredentials, saveCredentials, setCredentialsDir } from "./credentials";
+import { hasCredentials, saveCredentials, setCredentialsFile } from "./credentials";
 import { alertTelegram, hasTelegramToken, linkTelegram, loadTelegram, saveTelegram, setTelegramDir, type TelegramSettings, testTelegram } from "./telegram";
 import type { TelegramAlert } from "../controller/telegram";
-import { setBoosterDir } from "./booster";
+import { setBoosterFile } from "./booster";
 import { sellJunk, setObjvReader } from "./sell";
 import { readBuild, setAttrReader } from "./build";
 import { aiChat, type AppInfo, aiSnapshot, hasAiKey, loadAiSettings, providerModels, saveAiSettings, setAiDir } from "./ai";
@@ -90,13 +90,28 @@ function loadSettings(): AppSettings {
 }
 
 let settings = loadSettings();
+let qigongLoaded = false;
 let SERIAL = process.env.SRO_SERIAL ?? serialFor(settings);
 // Ultimo login feito pelo bot (char e servidor lido na tela antes do Let's go).
 // Zera quando o jogo reabre; login manual fica sem servidor conhecido.
 let lastLogin: { name?: string; server?: string } = {};
 
+// Arquivo da versao do jogo em uso na pasta de dados (o Global no nome antigo).
+function gameDataPath(base: string): string {
+  return path.join(app.getPath("userData"), gameFileName(base, settings.game));
+}
+
 function applySettings(s: AppSettings): void {
+  const gameChanged = s.game !== settings.game;
   settings = s;
+  // Conta e chars sao por versao: credenciais, buffs e pedidos de qigong tambem.
+  setCredentialsFile(gameDataPath("login-cred.bin"));
+  setBoosterFile(gameDataPath("booster.json"));
+  if (gameChanged || !qigongLoaded) {
+    setQigongFile(gameDataPath("qigong-asks.json"));
+    qigongLoaded = true;
+  }
+  if (gameChanged) lastLogin = {};
   setEmulator(s);
   setAdbBin(resolveAdb(s, fs.existsSync));
   SERIAL = process.env.SRO_SERIAL ?? serialFor(s);
@@ -132,8 +147,9 @@ const HOST_PORT = 27105;
 let win: BrowserWindow | null = null;
 
 // Regiao/servidor/char do ultimo login (pra reusar quando o jogo pedir escolha).
+// Um por versao: o perfil do Global levava a Europa pra regiao/char do Global.
 function loginProfilePath(): string {
-  return path.join(app.getPath("userData"), "login-profile.json");
+  return gameDataPath("login-profile.json");
 }
 
 function loadLoginProfile(): LoginProfile {
@@ -984,10 +1000,7 @@ ipcMain.handle("ai:models", async () => providerModels());
 setBackupDir(path.join(app.getPath("userData"), "game-backup"));
 setVpnDir(path.join(app.getPath("userData"), "vpn"));
 setAiDir(app.getPath("userData"));
-setCredentialsDir(app.getPath("userData"));
 setTelegramDir(app.getPath("userData"));
-setBoosterDir(app.getPath("userData"));
-setQigongDir(app.getPath("userData"));
 setCardAlbumDir(app.getPath("userData"));
 setObjvReader(() => readGameFile(SERIAL, "sro_objv.txt"));
 setQigongObjvReader(() => readGameFile(SERIAL, "sro_objv.txt"));

@@ -1,5 +1,5 @@
 // Buffs de item no Treino (ver controller/booster): acha o item na mochila, usa e
-// guarda ate quando vale em userData/booster.json (por grupo), pra nao usar outro
+// guarda ate quando vale em userData/booster.json (-eu na Europa, por grupo), pra nao usar outro
 // por cima nem depois de reabrir o app.
 
 import fs from "node:fs";
@@ -13,8 +13,9 @@ const num = (r: Record<string, unknown>) => (r.ok === true && typeof r.int === "
 
 let file = "";
 
-export function setBoosterDir(dir: string): void {
-  file = path.join(dir, "booster.json");
+// Arquivo da versao do jogo em uso (os buffs sao do char daquela versao).
+export function setBoosterFile(f: string): void {
+  file = f;
 }
 
 function load(): Record<string, unknown> {
