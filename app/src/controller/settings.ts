@@ -58,6 +58,24 @@ export function backupDirName(serial: string, pkg: string): string {
   return pkg === GAME_PACKAGES.global ? s : `${s}_${pkg.replace(/[^\w.-]/g, "_")}`;
 }
 
+// Dados de conta e de personagem (perfil de login, credenciais, buffs, pedidos
+// de qigong, configs do painel) sao por versao: a conta e os chars da Europa nao
+// sao os do Global. O Global fica nos nomes antigos pra achar o que ja estava salvo.
+//   gameFileName("login-profile.json", "eu") = "login-profile-eu.json"
+export function gameFileName(base: string, game: GameVersion): string {
+  if (game !== "eu") return base;
+  const dot = base.lastIndexOf(".");
+  return dot > 0 ? `${base.slice(0, dot)}-eu${base.slice(dot)}` : `${base}-eu`;
+}
+
+// Chaves do localStorage do painel que sao do app, nao da conta: valem nas duas
+// versoes. "activeGame" guarda a versao com que o painel carregou as configs.
+export const APP_STORAGE_KEYS = new Set(["activeGame", "autologin", "mapZoom", "stopNotice"]);
+
+export function gameStorageKey(key: string, game: GameVersion): string {
+  return game === "eu" && !APP_STORAGE_KEYS.has(key) ? `eu:${key}` : key;
+}
+
 export function joinWin(dir: string, file: string): string {
   return dir.replace(/[\\/]+$/, "") + "\\" + file;
 }

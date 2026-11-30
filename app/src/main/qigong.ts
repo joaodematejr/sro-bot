@@ -51,9 +51,10 @@ export function setQigongObjvReader(fn: () => Promise<string>): void {
 let asks = new Map<string, QigongAsk>();
 let asksFile = "";
 
-// Guarda os pedidos em userData/qigong-asks.json: reabrir o app nao zera a conta do dia.
-export function setQigongDir(dir: string): void {
-  asksFile = path.join(dir, "qigong-asks.json");
+// Guarda os pedidos em userData/qigong-asks.json (qigong-asks-eu.json na Europa):
+// reabrir o app nao zera a conta do dia. Arquivo da versao do jogo em uso; trocar a versao recarrega os pedidos dela.
+export function setQigongFile(f: string): void {
+  asksFile = f;
   try {
     asks = asksFromJson(JSON.parse(fs.readFileSync(asksFile, "utf8")), Date.now());
   } catch {

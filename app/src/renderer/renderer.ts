@@ -22,6 +22,25 @@ import type { NavMap } from "../controller/navmesh";
 import { buffLabel, buffLeftText, type CharBuff, killStep } from "../controller/charstatus";
 import { clearsNotice, nextNotice, noticeFromLog, type StopNotice } from "../controller/stopnotice";
 import { canLeaveScene, durationText, lineStateText, msToDayReset, serverClock, type WorldSnapshot } from "../controller/world";
+import { gameStorageKey, type GameVersion } from "../controller/settings";
+
+// Configs do painel por versao do jogo: a Europa tem conta e chars proprios, e
+// carregar as do Global nela levava a char, ponto de treino e lista do
+// Continental errados. A versao vem do "activeGame", gravado por showSettings
+// (que recarrega o painel quando a versao muda); o Global usa as chaves antigas.
+function readActiveGame(): GameVersion {
+  try {
+    return localStorage.getItem("activeGame") === "eu" ? "eu" : "global";
+  } catch {
+    return "global";
+  }
+}
+const ACTIVE_GAME = readActiveGame();
+const gameStore = {
+  getItem: (k: string) => localStorage.getItem(gameStorageKey(k, ACTIVE_GAME)),
+  setItem: (k: string, v: string) => localStorage.setItem(gameStorageKey(k, ACTIVE_GAME), v),
+  removeItem: (k: string) => localStorage.removeItem(gameStorageKey(k, ACTIVE_GAME)),
+};
 
 interface TgSettings {
   enabled: boolean;
@@ -204,7 +223,7 @@ const TOWER_DEFAULT: TowerUiConfig = {
 
 function loadTowerConfig(): TowerUiConfig {
   try {
-    const raw = localStorage.getItem("towerConfig");
+    const raw = gameStore.getItem("towerConfig");
     if (raw) return { ...TOWER_DEFAULT, ...JSON.parse(raw) };
   } catch {
     /* localStorage pode falhar; usa o default */
@@ -239,7 +258,7 @@ function applyTowerUi(c: TowerUiConfig): void {
 
 function saveTowerConfig(): void {
   try {
-    localStorage.setItem("towerConfig", JSON.stringify(readTowerUi()));
+    gameStore.setItem("towerConfig", JSON.stringify(readTowerUi()));
   } catch {
     /* ignora */
   }
@@ -270,6 +289,20 @@ interface SettingsView {
 }
 
 function showSettings(v: SettingsView): void {
+  // Versao trocada (ou a 1a vez com a Europa ja escolhida): as configs carregadas
+  // sao da outra versao, entao grava a nova e recarrega o painel. So recarrega se
+  // a gravacao pegou, pra nao entrar em loop sem localStorage.
+  if (v.settings.game !== ACTIVE_GAME) {
+    try {
+      localStorage.setItem("activeGame", v.settings.game);
+      if (readActiveGame() === v.settings.game) {
+        location.reload();
+        return;
+      }
+    } catch {
+      /* sem localStorage: segue com as configs carregadas */
+    }
+  }
   ($("st-game") as HTMLSelectElement).value = v.settings.game;
   ($("st-emu") as HTMLSelectElement).value = v.settings.emulator;
   ($("st-lddir") as HTMLInputElement).value = v.settings.ldplayerDir;
@@ -544,7 +577,7 @@ async function runAiAction(key: string, a: AiAction): Promise<void> {
         break;
       case "passada_baus":
         try {
-          localStorage.setItem("chestNextAt", "0");
+          gameStore.setItem("chestNextAt", "0");
         } catch {
           /* sem storage */
         }
@@ -700,7 +733,7 @@ function applyFirmUi(c: FirmUiConfig): void {
 
 function loadFirmConfig(): FirmUiConfig {
   try {
-    const raw = localStorage.getItem("firmConfig");
+    const raw = gameStore.getItem("firmConfig");
     if (raw) return { ...FIRM_DEFAULT, ...JSON.parse(raw) };
   } catch {
     /* localStorage pode falhar; usa o default */
@@ -710,7 +743,7 @@ function loadFirmConfig(): FirmUiConfig {
 
 function saveFirmConfig(): void {
   try {
-    localStorage.setItem("firmConfig", JSON.stringify(readFirmUi()));
+    gameStore.setItem("firmConfig", JSON.stringify(readFirmUi()));
   } catch {
     /* ignora */
   }
@@ -766,7 +799,7 @@ function applyMainQuestUi(c: MainQuestUiConfig): void {
 
 function loadMainQuestConfig(): MainQuestUiConfig {
   try {
-    const raw = localStorage.getItem("mainQuestConfig");
+    const raw = gameStore.getItem("mainQuestConfig");
     if (raw) return { ...MAIN_QUEST_DEFAULT, ...JSON.parse(raw) };
   } catch {
     /* localStorage pode falhar; usa o default */
@@ -776,7 +809,7 @@ function loadMainQuestConfig(): MainQuestUiConfig {
 
 function saveMainQuestConfig(): void {
   try {
-    localStorage.setItem("mainQuestConfig", JSON.stringify(readMainQuestUi()));
+    gameStore.setItem("mainQuestConfig", JSON.stringify(readMainQuestUi()));
   } catch {
     /* ignora */
   }
@@ -847,7 +880,7 @@ function applyGuildUi(c: GuildUiConfig): void {
 
 function loadGuildConfig(): GuildUiConfig {
   try {
-    const raw = localStorage.getItem("guildConfig");
+    const raw = gameStore.getItem("guildConfig");
     if (raw) return { ...GUILD_DEFAULT, ...JSON.parse(raw) };
   } catch {
     /* localStorage pode falhar; usa o default */
@@ -857,7 +890,7 @@ function loadGuildConfig(): GuildUiConfig {
 
 function saveGuildConfig(): void {
   try {
-    localStorage.setItem("guildConfig", JSON.stringify(readGuildUi()));
+    gameStore.setItem("guildConfig", JSON.stringify(readGuildUi()));
   } catch {
     /* ignora */
   }
@@ -910,7 +943,7 @@ function readGuildBossUi(): GuildBossUiConfig {
 
 function saveGuildBossConfig(): void {
   try {
-    localStorage.setItem("guildBossConfig", JSON.stringify(readGuildBossUi()));
+    gameStore.setItem("guildBossConfig", JSON.stringify(readGuildBossUi()));
   } catch {
     /* ignora */
   }
@@ -918,7 +951,7 @@ function saveGuildBossConfig(): void {
 
 function loadGuildBossConfig(): void {
   try {
-    const raw = localStorage.getItem("guildBossConfig");
+    const raw = gameStore.getItem("guildBossConfig");
     if (!raw) return;
     const c = JSON.parse(raw) as Partial<GuildBossUiConfig>;
     // O goldBuffsMax antigo (padrao 5) nunca comprou nada: fica de fora, o buff so
@@ -985,7 +1018,7 @@ function readSekhmetUi(): SekhmetUiConfig {
 
 function saveSekhmetConfig(): void {
   try {
-    localStorage.setItem("sekhmetConfig", JSON.stringify(readSekhmetUi()));
+    gameStore.setItem("sekhmetConfig", JSON.stringify(readSekhmetUi()));
   } catch {
     /* ignora */
   }
@@ -993,7 +1026,7 @@ function saveSekhmetConfig(): void {
 
 function loadSekhmetConfig(): void {
   try {
-    const raw = localStorage.getItem("sekhmetConfig");
+    const raw = gameStore.getItem("sekhmetConfig");
     if (!raw) return;
     const c = JSON.parse(raw) as Partial<SekhmetUiConfig>;
     const sel = $("sw-buffs") as HTMLSelectElement;
@@ -1089,7 +1122,7 @@ function applyCardAlbumUi(c: CardAlbumUiConfig): void {
 
 function loadCardAlbumConfig(): CardAlbumUiConfig {
   try {
-    const raw = localStorage.getItem("cardAlbumConfig");
+    const raw = gameStore.getItem("cardAlbumConfig");
     if (raw) return { ...CARDALBUM_DEFAULT, ...JSON.parse(raw) };
   } catch {
     /* localStorage pode falhar; usa o default */
@@ -1099,7 +1132,7 @@ function loadCardAlbumConfig(): CardAlbumUiConfig {
 
 function saveCardAlbumConfig(): void {
   try {
-    localStorage.setItem("cardAlbumConfig", JSON.stringify(readCardAlbumUi()));
+    gameStore.setItem("cardAlbumConfig", JSON.stringify(readCardAlbumUi()));
   } catch {
     /* ignora */
   }
@@ -1448,7 +1481,7 @@ function applyQigongUi(c: QigongUiConfig): void {
 
 function loadQigongConfig(): QigongUiConfig {
   try {
-    const raw = localStorage.getItem("qigongConfig");
+    const raw = gameStore.getItem("qigongConfig");
     if (raw) return { ...QIGONG_DEFAULT, ...JSON.parse(raw) };
   } catch {
     /* localStorage pode falhar; usa o default */
@@ -1458,7 +1491,7 @@ function loadQigongConfig(): QigongUiConfig {
 
 function saveQigongConfig(): void {
   try {
-    localStorage.setItem("qigongConfig", JSON.stringify(readQigongUi()));
+    gameStore.setItem("qigongConfig", JSON.stringify(readQigongUi()));
   } catch {
     /* ignora */
   }
@@ -1805,11 +1838,11 @@ function applyTrainUi(c: TrainUiConfig): void {
 
 function loadTrainConfig(): TrainUiConfig {
   try {
-    const raw = localStorage.getItem("trainConfig");
+    const raw = gameStore.getItem("trainConfig");
     if (raw) {
       const c = { deathLimit: 0, setupPotions: true, ...JSON.parse(raw) } as TrainUiConfig;
       // O home so vem salvo quando ligado; guardamos a cidade a parte.
-      const home = localStorage.getItem("trainHome");
+      const home = gameStore.getItem("trainHome");
       if (home) c.home = JSON.parse(home) as TrainSpotUi;
       return c;
     }
@@ -1821,9 +1854,9 @@ function loadTrainConfig(): TrainUiConfig {
 
 function saveTrainConfig(): void {
   try {
-    localStorage.setItem("trainConfig", JSON.stringify(readTrainUi()));
-    if (trainHome) localStorage.setItem("trainHome", JSON.stringify(trainHome));
-    else localStorage.removeItem("trainHome");
+    gameStore.setItem("trainConfig", JSON.stringify(readTrainUi()));
+    if (trainHome) gameStore.setItem("trainHome", JSON.stringify(trainHome));
+    else gameStore.removeItem("trainHome");
   } catch {
     /* ignora */
   }
@@ -1856,7 +1889,7 @@ const CONT_DEFAULT: ContinentalUiConfig = {
 
 function loadContConfig(): ContinentalUiConfig {
   try {
-    const raw = localStorage.getItem("continentalConfig");
+    const raw = gameStore.getItem("continentalConfig");
     if (raw) return { ...CONT_DEFAULT, ...JSON.parse(raw) };
   } catch {
     /* localStorage pode falhar; usa o default */
@@ -1900,7 +1933,7 @@ function parseChars(raw: string): string[] {
 
 function saveContConfig(): void {
   try {
-    localStorage.setItem("continentalConfig", JSON.stringify(readContUi()));
+    gameStore.setItem("continentalConfig", JSON.stringify(readContUi()));
   } catch {
     /* ignora */
   }
@@ -1918,13 +1951,13 @@ function setContStatus(text: string, cls: string): void {
 function wireActivityFlag(id: string, key: string): void {
   const el = $(id) as HTMLInputElement;
   try {
-    el.checked = localStorage.getItem(key) === "1";
+    el.checked = gameStore.getItem(key) === "1";
   } catch {
     /* ignora */
   }
   el.addEventListener("change", () => {
     try {
-      localStorage.setItem(key, el.checked ? "1" : "0");
+      gameStore.setItem(key, el.checked ? "1" : "0");
     } catch {
       /* ignora */
     }
@@ -2036,7 +2069,7 @@ let lastTrainReason = ""; // por que o ultimo treino concluiu
 
 function contDue(now = Date.now()): boolean {
   try {
-    return now >= Number(localStorage.getItem("contNextAt") ?? 0);
+    return now >= Number(gameStore.getItem("contNextAt") ?? 0);
   } catch {
     return true;
   }
@@ -2049,7 +2082,7 @@ const CONT_DICE_GAP_MS = 90 * 60 * 1000;
 
 function contLastAt(): number {
   try {
-    return Number(localStorage.getItem("contLastAt") ?? 0);
+    return Number(gameStore.getItem("contLastAt") ?? 0);
   } catch {
     return 0;
   }
@@ -2057,7 +2090,7 @@ function contLastAt(): number {
 
 function markContRun(): void {
   try {
-    localStorage.setItem("contLastAt", String(Date.now()));
+    gameStore.setItem("contLastAt", String(Date.now()));
   } catch {
     /* sem storage: o intervalo dos dados nao vale ate a proxima rodada */
   }
@@ -2070,7 +2103,7 @@ async function runContinentalRound(): Promise<void> {
 
 function setContNext(ms: number): void {
   try {
-    localStorage.setItem("contNextAt", String(Date.now() + ms));
+    gameStore.setItem("contNextAt", String(Date.now() + ms));
   } catch {
     /* sem storage: roda de novo no proximo ciclo */
   }
@@ -2079,7 +2112,7 @@ function setContNext(ms: number): void {
 
 function storedAt(key: string): number {
   try {
-    return Number(localStorage.getItem(key) ?? 0);
+    return Number(gameStore.getItem(key) ?? 0);
   } catch {
     return 0;
   }
@@ -2163,7 +2196,7 @@ async function maybeRunContinental(): Promise<void> {
 // HP minimo 98% no ponto 74-76).
 function chestDue(now = Date.now()): boolean {
   try {
-    return now >= Number(localStorage.getItem("chestNextAt") ?? 0);
+    return now >= Number(gameStore.getItem("chestNextAt") ?? 0);
   } catch {
     return true;
   }
@@ -2178,7 +2211,7 @@ async function scheduleChests(): Promise<void> {
   }
   const ms = chestDelayMs(left);
   try {
-    localStorage.setItem("chestNextAt", String(Date.now() + ms));
+    gameStore.setItem("chestNextAt", String(Date.now() + ms));
   } catch {
     /* sem storage */
   }
@@ -2330,7 +2363,7 @@ async function runTrainActivity(on: boolean, fresh = false): Promise<void> {
 
 function activitiesDone(): Record<string, number> {
   try {
-    return JSON.parse(localStorage.getItem("activitiesDone") ?? "{}") as Record<string, number>;
+    return JSON.parse(gameStore.getItem("activitiesDone") ?? "{}") as Record<string, number>;
   } catch {
     return {};
   }
@@ -2338,7 +2371,7 @@ function activitiesDone(): Record<string, number> {
 
 function markDone(id: string): void {
   try {
-    localStorage.setItem("activitiesDone", JSON.stringify({ ...activitiesDone(), [id]: gameDay() }));
+    gameStore.setItem("activitiesDone", JSON.stringify({ ...activitiesDone(), [id]: gameDay() }));
   } catch {
     /* sem storage: roda de novo na proxima vez */
   }
@@ -2348,7 +2381,7 @@ function unmarkDone(id: string): void {
   try {
     const done = { ...activitiesDone() };
     delete done[id];
-    localStorage.setItem("activitiesDone", JSON.stringify(done));
+    gameStore.setItem("activitiesDone", JSON.stringify(done));
   } catch {
     /* sem storage */
   }
@@ -2717,8 +2750,8 @@ const NOTICE_COLORS = { stop: "bg-danger/15 text-danger", warn: "bg-warn/15 text
 function setNotice(n: StopNotice | null): void {
   stopNotice = n;
   try {
-    if (n) localStorage.setItem("stopNotice", JSON.stringify(n));
-    else localStorage.removeItem("stopNotice");
+    if (n) gameStore.setItem("stopNotice", JSON.stringify(n));
+    else gameStore.removeItem("stopNotice");
   } catch {
     /* sem storage: some ao fechar o app */
   }
@@ -2739,7 +2772,7 @@ function showNotice(): void {
 
 function wireNotice(): void {
   try {
-    const raw = localStorage.getItem("stopNotice");
+    const raw = gameStore.getItem("stopNotice");
     if (raw) stopNotice = JSON.parse(raw) as StopNotice;
   } catch {
     stopNotice = null;
@@ -3322,13 +3355,13 @@ function wire(): void {
   // polling quando o char esta fora de mundo (ver maybeAutoLogin).
   const chk = $("chk-login") as HTMLInputElement;
   try {
-    chk.checked = localStorage.getItem("autologin") === "1";
+    chk.checked = gameStore.getItem("autologin") === "1";
   } catch {
     /* localStorage pode falhar em janela privada; ignora */
   }
   chk.addEventListener("change", () => {
     try {
-      localStorage.setItem("autologin", chk.checked ? "1" : "0");
+      gameStore.setItem("autologin", chk.checked ? "1" : "0");
     } catch {
       /* ignora */
     }
@@ -3902,7 +3935,7 @@ async function mapTick(): Promise<void> {
 
 function setupMap(): void {
   try {
-    const z = Number(localStorage.getItem("mapZoom"));
+    const z = Number(gameStore.getItem("mapZoom"));
     if (Number.isInteger(z) && z >= 0 && z < MAP_ZOOMS.length) mapZoom = z;
   } catch {
     /* sem localStorage: zoom padrao */
@@ -3910,7 +3943,7 @@ function setupMap(): void {
   const zoom = (d: number) => {
     mapZoom = Math.max(0, Math.min(MAP_ZOOMS.length - 1, mapZoom + d));
     try {
-      localStorage.setItem("mapZoom", String(mapZoom));
+      gameStore.setItem("mapZoom", String(mapZoom));
     } catch {
       /* ignora */
     }

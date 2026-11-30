@@ -8,13 +8,14 @@ import path from "node:path";
 
 import { safeStorage } from "electron";
 
-let dir = "";
+let file = "";
 
-export function setCredentialsDir(d: string): void {
-  dir = d;
+// Arquivo da versao do jogo em uso (a conta da Europa nao e a do Global).
+export function setCredentialsFile(f: string): void {
+  file = f;
 }
 
-const credFile = () => path.join(dir, "login-cred.bin");
+const credFile = () => file;
 
 export function hasCredentials(): boolean {
   return fs.existsSync(credFile());
@@ -28,7 +29,7 @@ export function saveCredentials(id: string, pwd: string): void {
   }
   if (!pwd) throw new Error("falta a senha");
   if (!safeStorage.isEncryptionAvailable()) throw new Error("o Windows nao liberou a criptografia pra guardar a senha");
-  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(credFile(), safeStorage.encryptString(JSON.stringify({ id: id.trim(), pwd })));
 }
 
