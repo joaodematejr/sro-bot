@@ -67,6 +67,18 @@ test("gratis: premio acumulado de 7 dias so com 7 marcados e o bit livre", () =>
   assert.equal(nextFreebieStep(snap({ ...base, dayChecked: 28, cumulativeTaken: 0xffffffff }), new Set(), false).kind, "done");
 });
 
+// Em 2026-11-30 o premio de 30 dias trouxe Diamond/Silk e a trava parou o gratis do
+// dia ate reabrir o app: o acumulado pode subir o saldo; o attendance do dia nao.
+test("gratis: premio acumulado do attendance aceita ganho de Diamond/Silk", () => {
+  const base = { packs: [], littleGift: 1, cumulativeDays: [7, 14, 21, 30] };
+  const cum = nextFreebieStep(snap({ ...base, todayChecked: true, dayChecked: 30, cumulativeTaken: (1 << 7) | (1 << 14) | (1 << 21) }), new Set(), false);
+  assert.equal(cum.kind === "act" && cum.key, "cum30");
+  assert.equal(cum.kind === "act" && cum.gain, true);
+  const checkin = nextFreebieStep(snap({ ...base, todayChecked: false, dayChecked: 29 }), new Set(), false);
+  assert.equal(checkin.kind === "act" && checkin.key, "checkin");
+  assert.equal(checkin.kind === "act" && checkin.gain, undefined);
+});
+
 test("gratis: sem Diamond/Silk lidos nao pede nada (a conferencia de saldo depende deles)", () => {
   assert.equal(nextFreebieStep(snap({ diamond: undefined }), new Set(), false).kind, "fail");
   assert.equal(nextFreebieStep(snap({ silk: undefined }), new Set(), false).kind, "fail");
