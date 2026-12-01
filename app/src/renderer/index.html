@@ -57,6 +57,7 @@
             <div class="tab" data-tab="activities">Atividades</div>
             <div class="tab" data-tab="tools">Ferramentas</div>
             <div class="tab" data-tab="ai">IA</div>
+            <div class="tab" data-tab="sessions">Sessões</div>
           </nav>
 
           <!-- Por que parou: a ultima parada importante e o que fazer -->
@@ -175,6 +176,34 @@
               <div class="panel p-4">
                 <div class="stat-label mb-2">Resposta bruta do engine</div>
                 <pre id="p-raw" class="text-xs text-muted font-mono whitespace-pre-wrap">-</pre>
+              </div>
+            </div>
+
+            <!-- Aba Sessoes: uma linha por instancia do LDPlayer, cada uma com engine e porta proprias -->
+            <div id="tab-sessions" class="hidden space-y-3">
+              <div class="panel p-4 space-y-3">
+                <div class="flex items-start justify-between gap-3">
+                  <div>
+                    <div class="text-sm font-semibold">Sessões</div>
+                    <div class="text-xs text-muted">Cada instância do LDPlayer roda o próprio engine numa porta própria. Iniciar abre a instância, injeta o engine e sobe o jogo; Parar fecha o jogo. As outras abas continuam na instância da configuração (marcada como painel).</div>
+                  </div>
+                  <span id="sess-updated" class="text-xs text-muted whitespace-nowrap">-</span>
+                </div>
+                <div id="sess-error" class="hidden text-xs text-warn"></div>
+                <table class="w-full text-sm">
+                  <thead>
+                    <tr class="text-left stat-label">
+                      <th class="py-1 pr-2">Instância</th>
+                      <th class="py-1 pr-2">Porta</th>
+                      <th class="py-1 pr-2">Estado</th>
+                      <th class="py-1 pr-2">Personagem</th>
+                      <th class="py-1 pr-2">HP</th>
+                      <th class="py-1 pr-2">Última mensagem</th>
+                      <th class="py-1"></th>
+                    </tr>
+                  </thead>
+                  <tbody id="sess-rows" class="text-gray-300"></tbody>
+                </table>
               </div>
             </div>
 

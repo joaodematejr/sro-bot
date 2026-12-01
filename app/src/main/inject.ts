@@ -165,6 +165,19 @@ async function runningProcesses(): Promise<Set<string>> {
   }
 }
 
+// Saida crua do `ldconsole list2` (todas as instancias do LDPlayer); null sem o
+// ldconsole ou com o MuMu configurado.
+export async function ldList2(): Promise<string | null> {
+  if (emulator().emulator !== "ldplayer") return null;
+  const c = emuConsolePath();
+  if (!c) return null;
+  try {
+    return (await execFileP(c, ["list2"], { timeout: 15000 })).stdout;
+  } catch {
+    return null;
+  }
+}
+
 // Endereco do adb da instancia: no MuMu, a porta que ele informa; senao o padrao.
 export async function resolveSerial(fallback: string): Promise<string> {
   if (emulator().emulator !== "mumu") return fallback;
@@ -286,8 +299,10 @@ export async function bringGameToFront(serial: string, log: Logger = () => {}): 
 // Garante o emulador aberto. Se o device ja responde, nao faz nada. Senao abre a
 // instancia pelo ldconsole/MuMuManager (best-effort) e espera o adb. Devolve o
 // endereco final (no MuMu a porta so e conhecida com a instancia aberta).
-export async function ensureEmulator(serial: string, log: Logger = () => {}): Promise<string> {
-  const e = emulator();
+// `instance` = outra instancia do LDPlayer (painel de sessoes); sem ele, a da
+// configuracao.
+export async function ensureEmulator(serial: string, log: Logger = () => {}, instance?: number): Promise<string> {
+  const e = instance === undefined ? emulator() : { ...emulator(), instance };
   let target = await resolveSerial(serial);
   if (await deviceOnline(target)) {
     log("emulador ja aberto");
