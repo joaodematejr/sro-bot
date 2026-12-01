@@ -11,6 +11,8 @@ import {
   playerFromEngine,
   sessionPort,
   sessionStatus,
+  type SessionRow,
+  sidebarSlots,
 } from "../sessions";
 
 // Saida do ldconsole list2 com duas instancias, uma aberta (android 1, pid 4321).
@@ -97,4 +99,22 @@ test("panelSwitchCheck recusa a mesma instancia, indice invalido e MuMu", () => 
   assert.match(panelSwitchCheck({ ...SWITCH, target: -1 }) ?? "", /invalida/);
   assert.match(panelSwitchCheck({ ...SWITCH, target: 1.5 }) ?? "", /invalida/);
   assert.match(panelSwitchCheck({ ...SWITCH, ldplayer: false }) ?? "", /LDPlayer/);
+});
+
+// Linha minima da barra lateral pro teste da ordem.
+const row = (index: number, main = false): SessionRow => ({
+  index, name: `LD-${index}`, serial: ldSerial(index), port: sessionPort(index, main ? index : -1),
+  main, status: "stopped", statusText: "parado", player: null,
+});
+
+test("sidebarSlots poe o card do painel no lugar da instancia dele", () => {
+  const slots = sidebarSlots([row(0), row(1, true), row(2)]);
+  assert.deepStrictEqual(slots.map((s) => (s === "panel" ? "panel" : s.index)), [0, "panel", 2]);
+});
+
+test("sidebarSlots mantem o card do painel sem linha marcada ou com a lista vazia", () => {
+  // Instancia da configuracao fora do list2 (indice que nao existe ou apagada).
+  const slots = sidebarSlots([row(0), row(1)]);
+  assert.deepStrictEqual(slots.map((s) => (s === "panel" ? "panel" : s.index)), ["panel", 0, 1]);
+  assert.deepStrictEqual(sidebarSlots([]), ["panel"]);
 });

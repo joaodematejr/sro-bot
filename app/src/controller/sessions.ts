@@ -140,3 +140,13 @@ export function panelSwitchCheck(s: PanelSwitchState): string | null {
   if (s.botRunning || s.trainRunning) return "pare o bot antes de trocar a instancia do painel";
   return null;
 }
+
+// Ordem dos cards da barra lateral: em ordem de indice, com "panel" no lugar da
+// instancia do painel. O card do painel guarda o estado ao vivo do bot (os ids
+// que o render usa), entao sempre entra: sem linha marcada (instancia da
+// configuracao fora do list2, ou lista vazia) ele vai pro topo.
+export function sidebarSlots(rows: SessionRow[]): (SessionRow | "panel")[] {
+  const slots: (SessionRow | "panel")[] = rows.map((r) => (r.main ? "panel" : r));
+  if (!slots.includes("panel")) slots.unshift("panel");
+  return slots;
+}

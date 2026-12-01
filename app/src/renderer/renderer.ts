@@ -23,7 +23,7 @@ import { buffLabel, buffLeftText, type CharBuff, killStep } from "../controller/
 import { clearsNotice, nextNotice, noticeFromLog, type StopNotice } from "../controller/stopnotice";
 import { canLeaveScene, durationText, lineStateText, msToDayReset, serverClock, type WorldSnapshot } from "../controller/world";
 import { gameStorageKey, type GameVersion } from "../controller/settings";
-import type { SessionRow, SessionStatus } from "../controller/sessions";
+import { type SessionRow, type SessionStatus, sidebarSlots } from "../controller/sessions";
 
 // Configs do painel por versao do jogo: a Europa tem conta e chars proprios, e
 // carregar as do Global nela levava a char, ponto de treino e lista do
@@ -3729,12 +3729,17 @@ function instanceCard(row: SessionRow): HTMLElement {
   return card;
 }
 
+// Card do painel, pego uma vez: ele e movido dentro da lista a cada leitura e
+// nunca pode sair do documento (o render e o showSettings usam os ids dele).
+let instPanelCard: HTMLElement | null = null;
+
 function drawSidebar(rows: SessionRow[]): void {
-  const panel = $("inst-panel");
+  const panel = (instPanelCard ??= $("inst-panel"));
   const main = rows.find((r) => r.main);
   if (main) showPanelInst(main.name, main.index);
-  // Em ordem de indice, com o card do painel (estado ao vivo do bot) no lugar dele.
-  $("inst-list").replaceChildren(...(rows.length ? rows.map((r) => (r.main ? panel : instanceCard(r))) : [panel]));
+  // Em ordem de indice, com o card do painel no lugar dele (ou no topo, se a
+  // instancia da configuracao nao estiver no LDPlayer).
+  $("inst-list").replaceChildren(...sidebarSlots(rows).map((s) => (s === "panel" ? panel : instanceCard(s))));
 }
 
 async function sessionsTick(force: boolean): Promise<void> {
