@@ -23,7 +23,7 @@ import { buffLabel, buffLeftText, type CharBuff, killStep } from "../controller/
 import { clearsNotice, nextNotice, noticeFromLog, type StopNotice } from "../controller/stopnotice";
 import { canLeaveScene, durationText, lineStateText, msToDayReset, serverClock, type WorldSnapshot } from "../controller/world";
 import { gameStorageKey, type GameVersion } from "../controller/settings";
-import { hpPct, sessionActions, type SessionRow, type SessionStatus } from "../controller/sessions";
+import type { SessionRow, SessionStatus } from "../controller/sessions";
 
 // Configs do painel por versao do jogo: a Europa tem conta e chars proprios, e
 // carregar as do Global nela levava a char, ponto de treino e lista do
@@ -37,10 +37,21 @@ function readActiveGame(): GameVersion {
   }
 }
 const ACTIVE_GAME = readActiveGame();
+// E por instancia do emulador (cada uma e uma conta): "activeInstance", gravado
+// por showSettings, que recarrega o painel quando a instancia muda.
+function readActiveInstance(): number {
+  try {
+    const n = Number(localStorage.getItem("activeInstance") ?? "0");
+    return Number.isInteger(n) && n >= 0 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+const ACTIVE_INSTANCE = readActiveInstance();
 const gameStore = {
-  getItem: (k: string) => localStorage.getItem(gameStorageKey(k, ACTIVE_GAME)),
-  setItem: (k: string, v: string) => localStorage.setItem(gameStorageKey(k, ACTIVE_GAME), v),
-  removeItem: (k: string) => localStorage.removeItem(gameStorageKey(k, ACTIVE_GAME)),
+  getItem: (k: string) => localStorage.getItem(gameStorageKey(k, ACTIVE_GAME, ACTIVE_INSTANCE)),
+  setItem: (k: string, v: string) => localStorage.setItem(gameStorageKey(k, ACTIVE_GAME, ACTIVE_INSTANCE), v),
+  removeItem: (k: string) => localStorage.removeItem(gameStorageKey(k, ACTIVE_GAME, ACTIVE_INSTANCE)),
 };
 
 interface TgSettings {
@@ -190,8 +201,7 @@ declare global {
       vpnPing: (ip: string) => Promise<{ avgMs?: number; lossPct?: number }>;
       vpnHealth: () => Promise<void>;
       sessionsList: () => Promise<{ ok: boolean; erro?: string; rows: SessionRow[] }>;
-      sessionStart: (index: number, name: string) => Promise<{ ok: boolean; erro?: string }>;
-      sessionStop: (index: number, name: string) => Promise<{ ok: boolean; erro?: string }>;
+      sessionUsePanel: (index: number, botRunning: boolean) => Promise<{ ok: boolean; erro?: string; view?: SettingsView }>;
       autoLogin: () => Promise<{ ok: boolean; log: string }>;
       stopLogin: () => Promise<void>;
       uiLog: (m: string) => void;
@@ -303,10 +313,12 @@ function showSettings(v: SettingsView): void {
   // Versao trocada (ou a 1a vez com a Europa ja escolhida): as configs carregadas
   // sao da outra versao, entao grava a nova e recarrega o painel. So recarrega se
   // a gravacao pegou, pra nao entrar em loop sem localStorage.
-  if (v.settings.game !== ACTIVE_GAME) {
+  // A instancia tambem: cada uma e uma conta, com configs proprias.
+  if (v.settings.game !== ACTIVE_GAME || v.settings.instance !== ACTIVE_INSTANCE) {
     try {
       localStorage.setItem("activeGame", v.settings.game);
-      if (readActiveGame() === v.settings.game) {
+      localStorage.setItem("activeInstance", String(v.settings.instance));
+      if (readActiveGame() === v.settings.game && readActiveInstance() === v.settings.instance) {
         location.reload();
         return;
       }
@@ -322,7 +334,8 @@ function showSettings(v: SettingsView): void {
   ($("st-adb") as HTMLInputElement).value = v.settings.adbPath;
   $("st-serial").textContent = v.serial;
   $("st-adbinfo").textContent = "adb em uso: " + v.adb;
-  $("inst-name").textContent = v.settings.emulator === "mumu" ? "MuMu Player" : "LDPlayer";
+  // Nome generico ate a leitura das sessoes trazer o nome da instancia no LDPlayer.
+  showPanelInst(v.settings.emulator === "mumu" ? "MuMu Player" : "LDPlayer", v.settings.instance);
   const game = v.settings.game === "eu" ? "Europa" : "Global";
   // Selo do topo: dourado no Global, azul na Europa (classes literais pro Tailwind).
   const badge = $("game-badge");
@@ -3549,8 +3562,9 @@ function wire(): void {
   $("btn-vpn-ping").addEventListener("click", () => void measureVpnPing());
   void refreshVpn();
   wireNotice();
-  // Aba Sessoes: so le com ela aberta.
+  // Barra lateral de instancias: le a cada 4 s.
   window.setInterval(() => void sessionsTick(false), SESSIONS_EVERY_MS);
+  void sessionsTick(true);
   window.setInterval(() => void checkUniques(), UNIQUE_CHECK_MS);
   showContNext();
   $("act-cont").addEventListener("change", showContNext);
@@ -3635,111 +3649,89 @@ function wire(): void {
       document.querySelectorAll(".tab").forEach((t) => t.classList.remove("tab-active"));
       tab.classList.add("tab-active");
       const name = tab.dataset.tab!;
-      for (const t of ["status", "map", "chat", "stats", "activities", "tools", "ai", "sessions"]) {
+      for (const t of ["status", "map", "chat", "stats", "activities", "tools", "ai"]) {
         $(`tab-${t}`).classList.toggle("hidden", t !== name);
       }
-      if (name === "sessions") void sessionsTick(true);
     });
   });
 }
 
-// ---- Sessoes (aba Sessoes) ----
+// ---- Instancias (barra lateral) ----
 // Uma linha por instancia do LDPlayer, lida pelo main (ldconsole list2 + CONN na
-// porta de cada uma). Le a cada 3 s com a aba aberta, uma leitura por vez.
+// porta de cada uma). A do painel fica com borda dourada e o estado do painel;
+// clicar numa outra troca a instancia do painel (botoes do topo, configuracao e
+// abas) e recarrega o painel com as configs daquela conta.
 
-const SESSIONS_EVERY_MS = 3000;
+const SESSIONS_EVERY_MS = 4000;
 let sessionsBusy = false;
 
 const SESSION_COLORS: Record<SessionStatus, string> = {
   stopped: "bg-ink-600 text-muted",
-  "no-engine": "bg-warn/15 text-warn",
-  login: "bg-info/15 text-info",
-  world: "bg-ok/15 text-ok",
-  combat: "bg-gold/15 text-gold",
-  dead: "bg-danger/15 text-danger",
-  starting: "bg-info/15 text-info",
-  stopping: "bg-info/15 text-info",
+  "no-engine": "bg-ink-600 text-warn",
+  login: "bg-ink-600 text-info",
+  world: "bg-ink-600 text-ok",
+  combat: "bg-ink-600 text-gold",
+  dead: "bg-ink-600 text-danger",
 };
 
-function sessionsVisible(): boolean {
-  return !$("tab-sessions").classList.contains("hidden");
+// Qual instancia o painel controla: nome no topo e no card dela.
+function showPanelInst(name: string, index: number): void {
+  $("panel-inst").textContent = `${name} (idx ${index})`;
+  $("inst-name").textContent = name;
+  for (const id of ["btn-game", "btn-bot"]) $(id).title = `Age na instância do painel: ${name} (idx ${index}).`;
 }
 
-function cell(text: string, cls = ""): HTMLTableCellElement {
-  const td = document.createElement("td");
-  td.className = `py-1 pr-2 align-middle ${cls}`;
-  td.textContent = text;
-  return td;
+async function usePanel(row: SessionRow): Promise<void> {
+  if (polling) return log(`pare o bot antes de trocar pra ${row.name}.`);
+  log(`trocando o painel pra ${row.name} (idx ${row.index}): carregando as configs dessa conta...`);
+  const r = await window.sro.sessionUsePanel(row.index, polling).catch((e) => ({ ok: false, erro: String(e), view: undefined }));
+  if (!r.ok || !r.view) return log(`troca do painel falhou: ${r.erro ?? "erro"}`);
+  // A instancia mudou: showSettings grava e recarrega o painel com as configs dela.
+  showSettings(r.view);
 }
 
-async function sessionAction(row: SessionRow, kind: "start" | "stop"): Promise<void> {
-  if (kind === "stop" && row.main && !window.confirm(`Fechar o jogo de ${row.name}? É a instância do painel: as atividades dela param.`)) return;
-  log(`sessao ${row.name}: ${kind === "start" ? "iniciando" : "parando"}...`);
-  // A linha mostra "iniciando..." na proxima leitura; a acao pode levar minutos.
-  const p = kind === "start" ? window.sro.sessionStart(row.index, row.name) : window.sro.sessionStop(row.index, row.name);
-  setTimeout(() => void sessionsTick(true), 300);
-  const r = await p.catch((e) => ({ ok: false, erro: String(e) }));
-  if (!r.ok) log(`sessao ${row.name}: ${r.erro ?? "falhou"}`);
-  void sessionsTick(true);
+function instanceCard(row: SessionRow): HTMLElement {
+  const card = document.createElement("div");
+  card.className = "panel p-3 cursor-pointer hover:border-gold/40";
+  card.title = polling ? "Pare o bot pra trocar de instância." : "Clique pra controlar esta instância (as configs são dela).";
+  const top = document.createElement("div");
+  top.className = "flex items-center justify-between gap-2";
+  const name = document.createElement("span");
+  name.className = "text-sm font-medium text-gray-100 truncate";
+  name.textContent = row.name;
+  const pill = document.createElement("span");
+  pill.className = `pill ${SESSION_COLORS[row.status]}`;
+  pill.textContent = row.statusText;
+  top.append(name, pill);
+  const info = document.createElement("div");
+  info.className = "text-xs text-muted mt-1 truncate";
+  const p = row.player;
+  info.textContent = `idx ${row.index}${p?.ok && p.name ? ` · ${p.name}${p.level !== undefined ? ` Lv ${p.level}` : ""}` : ""}`;
+  card.append(top, info);
+  card.addEventListener("click", () => void usePanel(row));
+  return card;
 }
 
-function drawSessions(rows: SessionRow[]): void {
-  const body = $("sess-rows");
-  body.replaceChildren(
-    ...rows.map((row) => {
-      const tr = document.createElement("tr");
-      tr.className = "border-t border-line";
-      const name = cell(row.name, "text-gray-100");
-      name.title = `indice ${row.index} · adb ${row.serial}`;
-      if (row.main) {
-        const tag = document.createElement("span");
-        tag.className = "pill bg-gold/15 text-gold ml-2";
-        tag.textContent = "painel";
-        name.append(tag);
-      }
-      const st = document.createElement("td");
-      st.className = "py-1 pr-2 align-middle";
-      const pill = document.createElement("span");
-      pill.className = `pill ${SESSION_COLORS[row.status]}`;
-      pill.textContent = row.statusText;
-      st.append(pill);
-      const p = row.player;
-      const who = p?.ok ? `${p.name ?? "?"}${p.level !== undefined ? ` · Lv ${p.level}` : ""}` : "-";
-      const hp = hpPct(p);
-      const msg = cell(row.lastMsg ?? "", "text-xs text-muted max-w-xs truncate");
-      msg.title = row.lastMsg ?? "";
-      const acts = document.createElement("td");
-      acts.className = "py-1 text-right whitespace-nowrap";
-      const can = sessionActions(row.status);
-      for (const [kind, label, cls] of [["start", "Iniciar", "btn btn-gold"], ["stop", "Parar", "btn"]] as const) {
-        const b = document.createElement("button");
-        b.className = `${cls} ml-1`;
-        b.textContent = label;
-        b.disabled = !can[kind];
-        b.classList.toggle("opacity-40", b.disabled);
-        b.addEventListener("click", () => void sessionAction(row, kind));
-        acts.append(b);
-      }
-      tr.append(name, cell(String(row.port), "font-mono text-xs"), st, cell(who), cell(hp === undefined ? "-" : `${hp}%`, "font-mono text-xs"), msg, acts);
-      return tr;
-    }),
-  );
+function drawSidebar(rows: SessionRow[]): void {
+  const panel = $("inst-panel");
+  const main = rows.find((r) => r.main);
+  if (main) showPanelInst(main.name, main.index);
+  // Em ordem de indice, com o card do painel (estado ao vivo do bot) no lugar dele.
+  $("inst-list").replaceChildren(...(rows.length ? rows.map((r) => (r.main ? panel : instanceCard(r))) : [panel]));
 }
 
 async function sessionsTick(force: boolean): Promise<void> {
-  if (!sessionsVisible() || sessionsBusy) return;
-  if (!force && document.hidden) return;
+  if (sessionsBusy || (!force && document.hidden)) return;
   sessionsBusy = true;
   try {
     const r = await window.sro.sessionsList();
-    const err = $("sess-error");
+    const err = $("inst-error");
     err.classList.toggle("hidden", r.ok);
     err.textContent = r.erro ?? "";
-    drawSessions(r.rows);
-    $("sess-updated").textContent = `atualizado ${new Date().toLocaleTimeString()}`;
+    drawSidebar(r.rows);
   } catch (e) {
-    $("sess-error").classList.remove("hidden");
-    $("sess-error").textContent = `leitura falhou: ${String(e)}`;
+    $("inst-error").classList.remove("hidden");
+    $("inst-error").textContent = `leitura das instancias falhou: ${String(e)}`;
   } finally {
     sessionsBusy = false;
   }

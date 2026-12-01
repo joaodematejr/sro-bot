@@ -46,16 +46,13 @@ export function ldSerial(index: number): string {
   return `127.0.0.1:${5555 + 2 * Math.max(0, Math.floor(index))}`;
 }
 
-export type SessionOp = "starting" | "stopping";
-
 export type SessionStatus =
   | "stopped" // emulador fechado
   | "no-engine" // emulador aberto, engine sem resposta na porta
   | "login" // engine responde, char fora de mundo
   | "world" // char em mundo
   | "combat"
-  | "dead"
-  | SessionOp;
+  | "dead";
 
 // Resposta do CONN do engine, so o que a linha mostra.
 export interface SessionPlayer {
@@ -91,8 +88,7 @@ export function playerFromEngine(raw: unknown): SessionPlayer | null {
   };
 }
 
-export function sessionStatus(started: boolean, player: SessionPlayer | null, op?: SessionOp): SessionStatus {
-  if (op) return op;
+export function sessionStatus(started: boolean, player: SessionPlayer | null): SessionStatus {
   if (!started) return "stopped";
   if (!player) return "no-engine";
   if (!player.ok) return "login";
@@ -108,18 +104,7 @@ export const SESSION_STATUS_TEXT: Record<SessionStatus, string> = {
   world: "em mundo",
   combat: "em combate",
   dead: "morto",
-  starting: "iniciando...",
-  stopping: "parando...",
 };
-
-// O que cada botao da linha pode fazer agora.
-export function sessionActions(status: SessionStatus): { start: boolean; stop: boolean } {
-  if (status === "starting" || status === "stopping") return { start: false, stop: false };
-  return {
-    start: status === "stopped" || status === "no-engine",
-    stop: status !== "stopped",
-  };
-}
 
 export interface SessionRow {
   index: number;
@@ -130,10 +115,28 @@ export interface SessionRow {
   status: SessionStatus;
   statusText: string;
   player: SessionPlayer | null;
-  lastMsg?: string; // ultima linha de log da sessao
 }
 
 export function hpPct(p: SessionPlayer | null): number | undefined {
   if (!p || p.hp === undefined || !p.maxHp) return undefined;
   return Math.max(0, Math.min(100, Math.round((p.hp / p.maxHp) * 100)));
+}
+
+// Trocar qual instancia o painel controla (botoes do topo, configuracao e abas).
+// Recusa com o bot ou o Treino rodando: as atividades seguem o serial e a porta
+// do painel, e trocar no meio mandaria comandos pro char errado.
+export interface PanelSwitchState {
+  current: number; // instancia do painel agora
+  target: number;
+  ldplayer: boolean; // emulador da configuracao e o LDPlayer
+  botRunning: boolean; // "Iniciar bot" ligado no renderer
+  trainRunning: boolean; // Treino rodando no main
+}
+
+export function panelSwitchCheck(s: PanelSwitchState): string | null {
+  if (!Number.isInteger(s.target) || s.target < 0 || s.target > 99) return "instancia invalida";
+  if (s.target === s.current) return "essa instancia ja e a do painel";
+  if (!s.ldplayer) return "trocar a instancia do painel por aqui precisa do LDPlayer (no MuMu use a configuracao)";
+  if (s.botRunning || s.trainRunning) return "pare o bot antes de trocar a instancia do painel";
+  return null;
 }

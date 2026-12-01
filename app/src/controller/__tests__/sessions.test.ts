@@ -6,9 +6,9 @@ import {
   isTransportError,
   ldSerial,
   MAIN_HOST_PORT,
+  panelSwitchCheck,
   parseLdList2,
   playerFromEngine,
-  sessionActions,
   sessionPort,
   sessionStatus,
 } from "../sessions";
@@ -64,10 +64,8 @@ test("playerFromEngine pega nome, nivel e HP e ignora tipos errados", () => {
   assert.strictEqual(playerFromEngine({ ok: true, level: "72" })?.level, undefined);
 });
 
-test("sessionStatus: operacao em andamento vence, depois emulador, engine e char", () => {
+test("sessionStatus: emulador, depois engine e char", () => {
   const world = { ok: true };
-  assert.strictEqual(sessionStatus(true, world, "stopping"), "stopping");
-  assert.strictEqual(sessionStatus(false, null, "starting"), "starting");
   assert.strictEqual(sessionStatus(false, world), "stopped");
   assert.strictEqual(sessionStatus(true, null), "no-engine");
   assert.strictEqual(sessionStatus(true, { ok: false }), "login");
@@ -76,17 +74,27 @@ test("sessionStatus: operacao em andamento vence, depois emulador, engine e char
   assert.strictEqual(sessionStatus(true, world), "world");
 });
 
-test("sessionActions: sem botao no meio de uma operacao; iniciar so sem engine", () => {
-  assert.deepStrictEqual(sessionActions("starting"), { start: false, stop: false });
-  assert.deepStrictEqual(sessionActions("stopped"), { start: true, stop: false });
-  assert.deepStrictEqual(sessionActions("no-engine"), { start: true, stop: true });
-  assert.deepStrictEqual(sessionActions("world"), { start: false, stop: true });
-  assert.deepStrictEqual(sessionActions("login"), { start: false, stop: true });
-});
-
 test("hpPct arredonda e limita; sem maxHp fica indefinido", () => {
   assert.strictEqual(hpPct({ ok: true, hp: 333, maxHp: 1000 }), 33);
   assert.strictEqual(hpPct({ ok: true, hp: 2000, maxHp: 1000 }), 100);
   assert.strictEqual(hpPct({ ok: true, hp: 10 }), undefined);
   assert.strictEqual(hpPct(null), undefined);
+});
+
+const SWITCH = { current: 0, target: 1, ldplayer: true, botRunning: false, trainRunning: false };
+
+test("panelSwitchCheck libera a troca com tudo parado", () => {
+  assert.strictEqual(panelSwitchCheck(SWITCH), null);
+});
+
+test("panelSwitchCheck recusa com o bot ou o Treino rodando", () => {
+  assert.match(panelSwitchCheck({ ...SWITCH, botRunning: true }) ?? "", /pare o bot/);
+  assert.match(panelSwitchCheck({ ...SWITCH, trainRunning: true }) ?? "", /pare o bot/);
+});
+
+test("panelSwitchCheck recusa a mesma instancia, indice invalido e MuMu", () => {
+  assert.match(panelSwitchCheck({ ...SWITCH, target: 0 }) ?? "", /ja e a do painel/);
+  assert.match(panelSwitchCheck({ ...SWITCH, target: -1 }) ?? "", /invalida/);
+  assert.match(panelSwitchCheck({ ...SWITCH, target: 1.5 }) ?? "", /invalida/);
+  assert.match(panelSwitchCheck({ ...SWITCH, ldplayer: false }) ?? "", /LDPlayer/);
 });

@@ -75,7 +75,7 @@ import { diagnosticFileName } from "../controller/diagnostic";
 import { collectDiagnostic } from "./diagnostic";
 import { setupUpdater } from "./updater";
 import { isLocalizationKey, MAP_RADIUS_M, parseEnts, readMapGetp, readTeamIds } from "../controller/map";
-import { MAIN_HOST_PORT } from "../controller/sessions";
+import { MAIN_HOST_PORT, panelSwitchCheck } from "../controller/sessions";
 import { SessionManager } from "./sessions";
 
 // Configuracao de caminhos (pasta do LDPlayer, instancia, adb) na pasta de dados.
@@ -98,15 +98,16 @@ let SERIAL = process.env.SRO_SERIAL ?? serialFor(settings);
 // Zera quando o jogo reabre; login manual fica sem servidor conhecido.
 let lastLogin: { name?: string; server?: string } = {};
 
-// Arquivo da versao do jogo em uso na pasta de dados (o Global no nome antigo).
+// Arquivo da versao do jogo e da instancia em uso na pasta de dados (o Global na
+// instancia 0 no nome antigo). Cada instancia e uma conta.
 function gameDataPath(base: string): string {
-  return path.join(app.getPath("userData"), gameFileName(base, settings.game));
+  return path.join(app.getPath("userData"), gameFileName(base, settings.game, settings.instance));
 }
 
 function applySettings(s: AppSettings): void {
-  const gameChanged = s.game !== settings.game;
+  const gameChanged = s.game !== settings.game || s.instance !== settings.instance;
   settings = s;
-  // Conta e chars sao por versao: credenciais, buffs e pedidos de qigong tambem.
+  // Conta e chars sao por versao e por instancia: credenciais, buffs e pedidos de qigong tambem.
   setCredentialsFile(gameDataPath("login-cred.bin"));
   setBoosterFile(gameDataPath("booster.json"));
   if (gameChanged || !qigongLoaded) {
@@ -797,8 +798,8 @@ ipcMain.handle("engine:restore", async () => {
   }
 });
 
-// Painel de sessoes: varias instancias do LDPlayer, cada uma com porta propria.
-// As abas do painel continuam falando com a instancia da configuracao.
+// Lista de instancias (barra lateral): cada instancia do LDPlayer com porta
+// propria. O painel (topo, configuracao e abas) fala com a da configuracao.
 const sessions = new SessionManager({
   mainInstance: () => settings.instance,
   mainSerial: () => SERIAL,
@@ -807,17 +808,29 @@ const sessions = new SessionManager({
 
 ipcMain.handle("sessions:list", async () => sessions.list());
 
-ipcMain.handle("sessions:start", async (_e, index: number, name: string) => {
-  if (!Number.isInteger(index) || index < 0) return { ok: false, erro: "instancia invalida" };
-  if (index === settings.instance) lastLogin = {};
-  return sessions.start(index, String(name ?? index));
-});
-
-ipcMain.handle("sessions:stop", async (_e, index: number, name: string) => {
-  if (!Number.isInteger(index) || index < 0) return { ok: false, erro: "instancia invalida" };
-  // Fechar o jogo no meio de uma viagem do Treino deixaria a caca desligada.
-  if (index === settings.instance && trainRunning) return { ok: false, erro: "pare o Treino antes de fechar o jogo da instancia principal" };
-  return sessions.stop(index, String(name ?? index));
+// Troca qual instancia o painel controla (topo, configuracao e abas). O renderer
+// diz se o bot esta ligado; o Treino o main sabe. Grava na configuracao, como o
+// Salvar da aba Ferramentas, e refaz os forwards das duas instancias.
+ipcMain.handle("sessions:usepanel", async (_e, index: number, botRunning: boolean) => {
+  if (process.env.SRO_SERIAL) return { ok: false, erro: "SRO_SERIAL fixa o serial do painel; tire a variavel pra trocar a instancia" };
+  const old = settings.instance;
+  const erro = panelSwitchCheck({
+    current: old,
+    target: index,
+    ldplayer: settings.emulator === "ldplayer",
+    botRunning: botRunning === true,
+    trainRunning,
+  });
+  if (erro) return { ok: false, erro };
+  const oldSerial = SERIAL;
+  const s = normalizeSettings({ ...settings, instance: index });
+  fs.mkdirSync(path.dirname(settingsPath()), { recursive: true });
+  fs.writeFileSync(settingsPath(), JSON.stringify(s, null, 2));
+  applySettings(s);
+  await refreshSerial();
+  lastLogin = {};
+  await sessions.rebindPanel(old, oldSerial, index);
+  return { ok: true, view: { settings, serial: SERIAL, adb: adbBin() } };
 });
 
 // Eco dos logs do renderer no stdout do main (observabilidade do watchdog).

@@ -182,3 +182,20 @@ test("gameStorageKey prefixa as configs da Europa e deixa as do app", () => {
   assert.equal(gameStorageKey("mapZoom", "eu"), "mapZoom");
   assert.equal(gameStorageKey("activeGame", "eu"), "activeGame");
 });
+
+// Cada instancia do emulador e uma conta: a 0 fica nos nomes de antes (o que ja
+// estava salvo continua dela), as outras ganham arquivos e chaves proprios.
+test("gameFileName separa os arquivos por instancia e mantem os da 0", () => {
+  assert.equal(gameFileName("login-profile.json", "global", 0), "login-profile.json");
+  assert.equal(gameFileName("login-profile.json", "global", 2), "login-profile-i2.json");
+  assert.equal(gameFileName("login-cred.bin", "eu", 1), "login-cred-eu-i1.bin");
+  assert.equal(gameFileName("semext", "global", 3), "semext-i3");
+});
+
+test("gameStorageKey prefixa as configs por instancia e deixa as do app", () => {
+  assert.equal(gameStorageKey("trainConfig", "global", 0), "trainConfig");
+  assert.equal(gameStorageKey("trainConfig", "global", 1), "i1:trainConfig");
+  assert.equal(gameStorageKey("trainConfig", "eu", 2), "i2:eu:trainConfig");
+  assert.equal(gameStorageKey("mapZoom", "eu", 2), "mapZoom");
+  assert.equal(gameStorageKey("activeInstance", "global", 1), "activeInstance");
+});

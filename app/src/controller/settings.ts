@@ -61,19 +61,25 @@ export function backupDirName(serial: string, pkg: string): string {
 // Dados de conta e de personagem (perfil de login, credenciais, buffs, pedidos
 // de qigong, configs do painel) sao por versao: a conta e os chars da Europa nao
 // sao os do Global. O Global fica nos nomes antigos pra achar o que ja estava salvo.
+// Tambem sao por instancia do emulador (cada instancia e uma conta): a 0 fica nos
+// nomes antigos, que e onde estava tudo antes da lista de instancias.
 //   gameFileName("login-profile.json", "eu") = "login-profile-eu.json"
-export function gameFileName(base: string, game: GameVersion): string {
-  if (game !== "eu") return base;
+//   gameFileName("login-profile.json", "global", 2) = "login-profile-i2.json"
+export function gameFileName(base: string, game: GameVersion, instance = 0): string {
+  const suffix = `${game === "eu" ? "-eu" : ""}${instance > 0 ? `-i${instance}` : ""}`;
+  if (!suffix) return base;
   const dot = base.lastIndexOf(".");
-  return dot > 0 ? `${base.slice(0, dot)}-eu${base.slice(dot)}` : `${base}-eu`;
+  return dot > 0 ? `${base.slice(0, dot)}${suffix}${base.slice(dot)}` : `${base}${suffix}`;
 }
 
 // Chaves do localStorage do painel que sao do app, nao da conta: valem nas duas
-// versoes. "activeGame" guarda a versao com que o painel carregou as configs.
-export const APP_STORAGE_KEYS = new Set(["activeGame", "autologin", "mapZoom", "stopNotice"]);
+// versoes e em todas as instancias. "activeGame" e "activeInstance" guardam com
+// que versao e instancia o painel carregou as configs.
+export const APP_STORAGE_KEYS = new Set(["activeGame", "activeInstance", "autologin", "mapZoom", "stopNotice"]);
 
-export function gameStorageKey(key: string, game: GameVersion): string {
-  return game === "eu" && !APP_STORAGE_KEYS.has(key) ? `eu:${key}` : key;
+export function gameStorageKey(key: string, game: GameVersion, instance = 0): string {
+  if (APP_STORAGE_KEYS.has(key)) return key;
+  return `${instance > 0 ? `i${instance}:` : ""}${game === "eu" ? "eu:" : ""}${key}`;
 }
 
 export function joinWin(dir: string, file: string): string {
