@@ -61,19 +61,37 @@ export function backupDirName(serial: string, pkg: string): string {
 // Dados de conta e de personagem (perfil de login, credenciais, buffs, pedidos
 // de qigong, configs do painel) sao por versao: a conta e os chars da Europa nao
 // sao os do Global. O Global fica nos nomes antigos pra achar o que ja estava salvo.
+// Tambem sao por instancia do emulador (cada instancia e uma conta). Antes da
+// lista de instancias tudo ia pros nomes sem sufixo, qualquer que fosse a
+// instancia configurada: essa instancia ("legacy", gravada uma vez no main, ver
+// parseLegacyInstance) continua dona dos nomes antigos; as outras ganham -i<N>.
 //   gameFileName("login-profile.json", "eu") = "login-profile-eu.json"
-export function gameFileName(base: string, game: GameVersion): string {
-  if (game !== "eu") return base;
+//   gameFileName("login-profile.json", "global", 2, 0) = "login-profile-i2.json"
+//   gameFileName("login-profile.json", "global", 2, 2) = "login-profile.json"
+export function gameFileName(base: string, game: GameVersion, instance = 0, legacy = 0): string {
+  const suffix = `${game === "eu" ? "-eu" : ""}${instance !== legacy ? `-i${instance}` : ""}`;
+  if (!suffix) return base;
   const dot = base.lastIndexOf(".");
-  return dot > 0 ? `${base.slice(0, dot)}-eu${base.slice(dot)}` : `${base}-eu`;
+  return dot > 0 ? `${base.slice(0, dot)}${suffix}${base.slice(dot)}` : `${base}${suffix}`;
 }
 
 // Chaves do localStorage do painel que sao do app, nao da conta: valem nas duas
-// versoes. "activeGame" guarda a versao com que o painel carregou as configs.
-export const APP_STORAGE_KEYS = new Set(["activeGame", "autologin", "mapZoom", "stopNotice"]);
+// versoes e em todas as instancias. "activeGame", "activeInstance" e
+// "legacyInstance" guardam com que versao, instancia e dona dos nomes antigos o
+// painel carregou as configs.
+export const APP_STORAGE_KEYS = new Set(["activeGame", "activeInstance", "legacyInstance", "autologin", "mapZoom", "stopNotice"]);
 
-export function gameStorageKey(key: string, game: GameVersion): string {
-  return game === "eu" && !APP_STORAGE_KEYS.has(key) ? `eu:${key}` : key;
+export function gameStorageKey(key: string, game: GameVersion, instance = 0, legacy = 0): string {
+  if (APP_STORAGE_KEYS.has(key)) return key;
+  return `${instance !== legacy ? `i${instance}:` : ""}${game === "eu" ? "eu:" : ""}${key}`;
+}
+
+// Instancia dona dos nomes antigos, lida do legacy-instance.json da pasta de
+// dados. Sem arquivo (ou invalido): undefined, e o main grava a instancia
+// configurada naquele momento, que e de quem eram os dados salvos ate entao.
+export function parseLegacyInstance(raw: unknown): number | undefined {
+  const n = raw && typeof raw === "object" ? (raw as { instance?: unknown }).instance : undefined;
+  return typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= 99 ? n : undefined;
 }
 
 export function joinWin(dir: string, file: string): string {

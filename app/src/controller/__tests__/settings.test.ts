@@ -16,6 +16,7 @@ import {
   otherGameOpen,
   otherGameText,
   parseGameVersion,
+  parseLegacyInstance,
   LD_UNSTICK_AFTER_MS,
   parseMumuInfo,
   parseTasklist,
@@ -181,4 +182,41 @@ test("gameStorageKey prefixa as configs da Europa e deixa as do app", () => {
   assert.equal(gameStorageKey("trainConfig", "eu"), "eu:trainConfig");
   assert.equal(gameStorageKey("mapZoom", "eu"), "mapZoom");
   assert.equal(gameStorageKey("activeGame", "eu"), "activeGame");
+});
+
+// Cada instancia do emulador e uma conta: a 0 fica nos nomes de antes (o que ja
+// estava salvo continua dela), as outras ganham arquivos e chaves proprios.
+test("gameFileName separa os arquivos por instancia e mantem os da 0", () => {
+  assert.equal(gameFileName("login-profile.json", "global", 0), "login-profile.json");
+  assert.equal(gameFileName("login-profile.json", "global", 2), "login-profile-i2.json");
+  assert.equal(gameFileName("login-cred.bin", "eu", 1), "login-cred-eu-i1.bin");
+  assert.equal(gameFileName("semext", "global", 3), "semext-i3");
+});
+
+test("gameStorageKey prefixa as configs por instancia e deixa as do app", () => {
+  assert.equal(gameStorageKey("trainConfig", "global", 0), "trainConfig");
+  assert.equal(gameStorageKey("trainConfig", "global", 1), "i1:trainConfig");
+  assert.equal(gameStorageKey("trainConfig", "eu", 2), "i2:eu:trainConfig");
+  assert.equal(gameStorageKey("mapZoom", "eu", 2), "mapZoom");
+  assert.equal(gameStorageKey("activeInstance", "global", 1), "activeInstance");
+});
+
+// Quem ja usava outra instancia (a Instancia da aba Ferramentas) gravava nos nomes
+// sem sufixo: essa instancia continua dona deles, e a 0 passa a ter os seus.
+test("a instancia dona dos nomes antigos fica sem sufixo e sem prefixo", () => {
+  assert.equal(gameFileName("login-cred.bin", "global", 1, 1), "login-cred.bin");
+  assert.equal(gameFileName("login-cred.bin", "eu", 1, 1), "login-cred-eu.bin");
+  assert.equal(gameFileName("login-cred.bin", "global", 0, 1), "login-cred-i0.bin");
+  assert.equal(gameStorageKey("trainConfig", "global", 1, 1), "trainConfig");
+  assert.equal(gameStorageKey("trainConfig", "eu", 0, 1), "i0:eu:trainConfig");
+  assert.equal(gameStorageKey("legacyInstance", "global", 0, 1), "legacyInstance");
+});
+
+test("parseLegacyInstance aceita so indice valido", () => {
+  assert.equal(parseLegacyInstance({ instance: 2 }), 2);
+  assert.equal(parseLegacyInstance({ instance: 0 }), 0);
+  assert.equal(parseLegacyInstance({ instance: -1 }), undefined);
+  assert.equal(parseLegacyInstance({ instance: 1.5 }), undefined);
+  assert.equal(parseLegacyInstance({ instance: "1" }), undefined);
+  assert.equal(parseLegacyInstance(null), undefined);
 });
