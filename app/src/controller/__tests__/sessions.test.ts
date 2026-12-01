@@ -59,8 +59,8 @@ test("isTransportError separa transporte de resposta do engine", () => {
 });
 
 test("playerFromEngine pega nome, nivel e HP e ignora tipos errados", () => {
-  const p = playerFromEngine({ ok: true, name: "Joao", level: 72, hp: 500, maxHp: 1000, dead: false, inCombat: true, x: 1 });
-  assert.deepStrictEqual(p, { ok: true, name: "Joao", level: 72, hp: 500, maxHp: 1000, dead: false, inCombat: true });
+  const p = playerFromEngine({ ok: true, name: "CharA", level: 72, hp: 500, maxHp: 1000, dead: false, inCombat: true, x: 1 });
+  assert.deepStrictEqual(p, { ok: true, name: "CharA", level: 72, hp: 500, maxHp: 1000, dead: false, inCombat: true });
   assert.strictEqual(playerFromEngine({ ok: true, level: "72" })?.level, undefined);
 });
 
