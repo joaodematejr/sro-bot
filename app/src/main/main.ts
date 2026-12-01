@@ -31,7 +31,7 @@ import { adbBin, setAdbBin, setEmulator } from "./adbbin";
 import { chatChannelId, chatSendCheck, parseTzOffset, readChatChannel, sayBody } from "../controller/chat";
 import { parseBufs } from "../controller/charstatus";
 import { buildNav, type NavMap, parseNavText } from "../controller/navmesh";
-import { runDemonTower, stopDemonTower } from "./tower";
+import { claimTowerSweep, runDemonTower, stopDemonTower } from "./tower";
 import { hpPercent, readChannel, readEnemiesAround, readTrainSnapshot, safeToStopHunt, type TrainConfig } from "../controller/train";
 import type { FirmConfig } from "../controller/firm";
 import { runFirm, stopFirm } from "./firm";
@@ -506,6 +506,12 @@ ipcMain.handle("engine:autofightoff", async () => {
 ipcMain.handle("engine:tower", async (_e, cfg: DemonTowerConfig) => {
   const push = (m: string) => win?.webContents.send("sro:log", "[tower] " + m);
   return runDemonTower("127.0.0.1", HOST_PORT, cfg, push);
+});
+
+// So a recompensa do sweep que terminou, com o resultado aberto pelo jogo.
+ipcMain.handle("engine:towerclaim", async (_e, cfg: DemonTowerConfig) => {
+  const push = (m: string) => win?.webContents.send("sro:log", "[tower] " + m);
+  return claimTowerSweep("127.0.0.1", HOST_PORT, cfg, push);
 });
 
 ipcMain.handle("engine:towerstop", async () => {

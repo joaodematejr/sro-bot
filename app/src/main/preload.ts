@@ -38,6 +38,13 @@ contextBridge.exposeInMainWorld("sro", {
     refreshRewardRatio: number;
     useBuff: boolean;
   }) => ipcRenderer.invoke("engine:tower", cfg),
+  claimTowerSweep: (cfg: {
+    refreshOnFailure: boolean;
+    sweep: boolean;
+    fightOnceBeforeSweeping: boolean;
+    refreshRewardRatio: number;
+    useBuff: boolean;
+  }) => ipcRenderer.invoke("engine:towerclaim", cfg),
   stopTower: () => ipcRenderer.invoke("engine:towerstop"),
   runContinental: (cfg: {
     mapId: number;

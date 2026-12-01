@@ -111,6 +111,13 @@ declare global {
         refreshRewardRatio: number;
         useBuff: boolean;
       }) => Promise<{ ok: boolean; erro?: string }>;
+      claimTowerSweep: (cfg: {
+        refreshOnFailure: boolean;
+        sweep: boolean;
+        fightOnceBeforeSweeping: boolean;
+        refreshRewardRatio: number;
+        useBuff: boolean;
+      }) => Promise<{ ok: boolean; claimed: boolean; erro?: string }>;
       stopTower: () => Promise<void>;
       runContinental: (cfg: ContinentalUiConfig) => Promise<{ ok: boolean; erro?: string; restart?: boolean }>;
       stopContinental: () => Promise<void>;
@@ -1283,6 +1290,7 @@ async function runScheduled(): Promise<void> {
     ["baus do Continental", maybeRunChests],
     ["baus de atividade", maybeRunActChests],
     ["gratis do dia", maybeRunFreebies],
+    ["recompensa do sweep da torre", maybeClaimTowerSweep],
     ["Album de Cards", maybeRunCardAlbum],
     ["Qigong", maybeRequestQigong],
   ];
@@ -1434,6 +1442,29 @@ function setFreebiesStatus(text: string, cls: string): void {
   const el = $("fb-status");
   el.textContent = text;
   el.className = "pill " + cls;
+}
+
+// O sweep da torre e por tempo: o ciclo das 18:00 manda e fecha, e horas depois o
+// jogo abre sozinho o dialogo com o resultado. Confere a cada 10 min e pega a
+// recompensa na hora, em vez de deixar o dialogo na tela ate o ciclo seguinte.
+const TOWER_CLAIM_EVERY_MS = 10 * 60 * 1000;
+let towerClaimAt = 0;
+let towerClaimBusy = false;
+
+async function maybeClaimTowerSweep(): Promise<void> {
+  if (!polling || !isChecked("act-tower") || towerClaimBusy || activitiesRunning || contBusy || watchdogBusy || loggingIn || outOfWorldSince !== 0) return;
+  if (!readTowerUi().sweep) return;
+  const now = Date.now();
+  if (now < towerClaimAt) return;
+  towerClaimAt = now + TOWER_CLAIM_EVERY_MS;
+  towerClaimBusy = true;
+  try {
+    const r = await window.sro.claimTowerSweep(towerRunCfg());
+    // "parado" e o Parar bot (ou a Tower desmarcada): o main ja logou.
+    if (!r.ok && r.erro !== "parado") log("recompensa do sweep da torre falhou: " + (r.erro ?? "erro"));
+  } finally {
+    towerClaimBusy = false;
+  }
 }
 
 async function maybeRunFreebies(): Promise<void> {
@@ -1988,18 +2019,23 @@ async function waitInWorld(timeoutMs = 180000): Promise<boolean> {
   return false;
 }
 
-// Roda o Demon Locking Tower (one-shot, ate concluir).
-async function runTowerActivityInner(): Promise<boolean> {
+// Config da torre que vai pro main (ciclo do dia e recompensa do sweep).
+function towerRunCfg() {
   const c = readTowerUi();
-  log("atividade Demon Locking Tower ativa: rodando...");
-  setTowerStatus("rodando", "bg-ink-600 text-warn");
-  const r = await window.sro.runTower({
+  return {
     refreshOnFailure: c.refreshOnFailure,
     sweep: c.sweep,
     fightOnceBeforeSweeping: c.fightOnceBeforeSweeping,
     refreshRewardRatio: c.refreshReward ? c.refreshRewardRatio : 0, // 0 = nao rerola
     useBuff: c.useBuff,
-  });
+  };
+}
+
+// Roda o Demon Locking Tower (one-shot, ate concluir).
+async function runTowerActivityInner(): Promise<boolean> {
+  log("atividade Demon Locking Tower ativa: rodando...");
+  setTowerStatus("rodando", "bg-ink-600 text-warn");
+  const r = await window.sro.runTower(towerRunCfg());
   if (r.ok) {
     setTowerStatus("concluido", "bg-ink-600 text-ok");
     log("Demon Locking Tower concluido.");
