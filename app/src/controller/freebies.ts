@@ -206,8 +206,10 @@ export function nextFreebieStep(s: FreebiesSnapshot | null, tried: Set<string>, 
   if (s.todayChecked === false && !checkedToday && !tried.has("checkin"))
     return { kind: "act", key: "checkin", name: `marcar o attendance de hoje (${s.dayChecked} dia(s) no mes)`, body: "calls XLoginRewardDocument ReqCheckin 0" };
   const d = s.cumulativeDays.find((n) => n > 0 && n < 31 && s.dayChecked >= n && (s.cumulativeTaken & (1 << n)) === 0 && !tried.has(`cum${n}`));
+  // O premio acumulado pode trazer Diamond/Silk: em 2026-11-30 o de 30 dias subiu o
+  // saldo e a trava parou o gratis do dia ate reabrir o app. Cair segue parando.
   if (d !== undefined)
-    return { kind: "act", key: `cum${d}`, name: `pegar o premio de ${d} dias do attendance`, body: `callsi XLoginRewardDocument ReqCummulativeCheckin 1 ${d} 0` };
+    return { kind: "act", key: `cum${d}`, name: `pegar o premio de ${d} dias do attendance`, body: `callsi XLoginRewardDocument ReqCummulativeCheckin 1 ${d} 0`, gain: true };
   const b = s.guildBoxes.find((x) => !x.open && x.need > 0 && s.guildProgress >= x.need && !tried.has(`gbox${x.index}`));
   if (b)
     return { kind: "act", key: `gbox${b.index}`, name: `abrir o bau de ${b.need} do sign-in da guilda (progresso ${s.guildProgress})`, body: `callsi XGuildSignInDocument ReqFetchBox 1 ${b.index} 0` };
