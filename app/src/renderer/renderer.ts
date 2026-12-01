@@ -1460,7 +1460,8 @@ async function maybeClaimTowerSweep(): Promise<void> {
   towerClaimBusy = true;
   try {
     const r = await window.sro.claimTowerSweep(towerRunCfg());
-    if (!r.ok) log("recompensa do sweep da torre falhou: " + (r.erro ?? "erro"));
+    // "parado" e o Parar bot (ou a Tower desmarcada): o main ja logou.
+    if (!r.ok && r.erro !== "parado") log("recompensa do sweep da torre falhou: " + (r.erro ?? "erro"));
   } finally {
     towerClaimBusy = false;
   }

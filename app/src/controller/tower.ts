@@ -355,6 +355,46 @@ export class TowerDriver {
   }
 }
 
+// Quem esta mexendo no dialogo da torre no main. O ciclo do dia e o claim da
+// recompensa do sweep nunca rodam juntos: os dois mandariam OnRefreshReward/
+// OnGetReward no mesmo frame e depois brigariam no abrir/fechar do dialogo. O ciclo
+// sobe por caminhos que o renderer nao trava (o "Ativa" da Tower, o Iniciar bot),
+// entao a regra fica aqui. O ciclo tem a preferencia: marca que quer a vez, o claim
+// sai na proxima volta e o ciclo espera ele sair antes de comecar.
+export class TowerGate {
+  private cycles = 0;
+  private claiming = false;
+
+  // false: o ciclo esta rodando (ou outro claim), nao comeca.
+  startClaim(): boolean {
+    if (this.cycles > 0 || this.claiming) return false;
+    this.claiming = true;
+    return true;
+  }
+
+  endClaim(): void {
+    this.claiming = false;
+  }
+
+  // O claim confere a cada volta: o ciclo pediu a vez.
+  cycleWaiting(): boolean {
+    return this.cycles > 0;
+  }
+
+  // O ciclo marca que quer a vez antes de esperar o claim sair.
+  startCycle(): void {
+    this.cycles++;
+  }
+
+  claimRunning(): boolean {
+    return this.claiming;
+  }
+
+  endCycle(): void {
+    this.cycles = Math.max(0, this.cycles - 1);
+  }
+}
+
 export type EngineQuery = (tag: string, body: string) => Promise<Record<string, unknown>>;
 
 // Le o estado pelo engine. Null = engine fora. Na torre so le cena, jogador e a

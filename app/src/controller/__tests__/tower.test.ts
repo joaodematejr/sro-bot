@@ -16,6 +16,7 @@ import {
   type TowerProgress,
   type TowerSnapshot,
   TowerDriver,
+  TowerGate,
   trackTower,
 } from "../tower";
 
@@ -236,4 +237,42 @@ test("recompensa do sweep: driver em modo claim usa o passo do claim", () => {
   const r = d.next(snap({ maxLevel: 204, sweepsLeft: 1 }), 1000);
   assert.equal(r.step.kind === "act" && r.step.id, "close");
   assert.equal(r.send, true);
+});
+
+// Revisao do PR #96: o ciclo (marcado de novo pelo "Ativa" ou pelo Iniciar bot) e o
+// claim da passada de 1 min mandavam OnGetReward juntos e brigavam no abrir/fechar.
+test("TowerGate: claim nao comeca com o ciclo rodando", () => {
+  const g = new TowerGate();
+  g.startCycle();
+  assert.equal(g.startClaim(), false);
+  g.endCycle();
+  assert.equal(g.startClaim(), true);
+  assert.equal(g.startClaim(), false); // um claim por vez
+  g.endClaim();
+  assert.equal(g.startClaim(), true);
+});
+
+test("TowerGate: ciclo pede a vez, o claim sai e o ciclo segue", () => {
+  const g = new TowerGate();
+  assert.equal(g.startClaim(), true);
+  assert.equal(g.cycleWaiting(), false);
+  g.startCycle();
+  assert.equal(g.cycleWaiting(), true); // o claim le isso na proxima volta e sai
+  assert.equal(g.claimRunning(), true); // o ciclo espera
+  g.endClaim();
+  assert.equal(g.claimRunning(), false);
+  assert.equal(g.startClaim(), false); // nem volta enquanto o ciclo roda
+  g.endCycle();
+  assert.equal(g.cycleWaiting(), false);
+});
+
+test("TowerGate: dois ciclos seguram o claim ate o ultimo sair", () => {
+  const g = new TowerGate();
+  g.startCycle();
+  g.startCycle();
+  g.endCycle();
+  assert.equal(g.startClaim(), false);
+  g.endCycle();
+  g.endCycle(); // fim a mais nao fica negativo
+  assert.equal(g.startClaim(), true);
 });

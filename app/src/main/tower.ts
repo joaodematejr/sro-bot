@@ -3,7 +3,7 @@
 // manda o comando, ate o ciclo fechar. Substitui a versao por tempo (que
 // tambem pagava o "Sweep now" com OnQuickStartSweep).
 
-import { type DemonTowerConfig, readTowerSnapshot, TowerDriver } from "../controller/tower";
+import { type DemonTowerConfig, readTowerSnapshot, TowerDriver, TowerGate } from "../controller/tower";
 import { hpPercent, readEnemiesAround, readTrainSnapshot, safeToStopHunt } from "../controller/train";
 import { queryPlayer, sendCommand } from "./engine";
 
@@ -13,8 +13,12 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // Teto de seguranca: a torre tem 300 andares de ~35 s cada.
 const RUN_TIMEOUT_MS = 4 * 60 * 60 * 1000;
+// Rerolar 5x e pegar leva uns 30 s; passou disso, algo travou a tela.
+const CLAIM_TIMEOUT_MS = 2 * 60 * 1000;
 
 let stopRequested = false;
+// Ciclo e claim nunca juntos no dialogo (ver TowerGate).
+const gate = new TowerGate();
 
 // Pede pro ciclo em andamento parar na proxima volta (botao Parar bot).
 export function stopDemonTower(): void {
@@ -29,6 +33,30 @@ export async function runDemonTower(
   timeoutMs = RUN_TIMEOUT_MS,
 ): Promise<{ ok: boolean; erro?: string }> {
   stopRequested = false;
+  gate.startCycle();
+  try {
+    // Um claim no meio sai na proxima volta (~1,5 s); o teto e so defesa.
+    if (gate.claimRunning()) log("esperando a recompensa do sweep em andamento sair do dialogo.");
+    const t0 = Date.now();
+    while (gate.claimRunning() && Date.now() - t0 < CLAIM_TIMEOUT_MS) await sleep(300);
+    if (gate.claimRunning()) return { ok: false, erro: "recompensa do sweep presa no dialogo" };
+    if (stopRequested) {
+      log("parado pelo usuario.");
+      return { ok: false, erro: "parado" };
+    }
+    return await runDemonTowerCycle(host, port, cfg, log, timeoutMs);
+  } finally {
+    gate.endCycle();
+  }
+}
+
+async function runDemonTowerCycle(
+  host: string,
+  port: number,
+  cfg: DemonTowerConfig,
+  log: Log,
+  timeoutMs: number,
+): Promise<{ ok: boolean; erro?: string }> {
   const p = await queryPlayer(host, port);
   if (!p.ok) {
     log("char nao esta em mundo; nao iniciado.");
@@ -80,18 +108,34 @@ export async function runDemonTower(
   return { ok: false, erro: "timeout" };
 }
 
-// Rerolar 5x e pegar leva uns 30 s; passou disso, algo travou a tela.
-const CLAIM_TIMEOUT_MS = 2 * 60 * 1000;
 
 // Recompensa do sweep que terminou com o dialogo aberto pelo jogo (ver
 // nextSweepClaimStep). So mexe se o frame do resultado estiver na tela; senao
-// devolve claimed false sem mandar nada.
+// devolve claimed false sem mandar nada. Com o ciclo da torre rodando nao comeca
+// (o ciclo pega a recompensa ele mesmo) e, comecado, sai quando o ciclo pede a
+// vez ou no Parar bot (stopDemonTower).
 export async function claimTowerSweep(
   host: string,
   port: number,
   cfg: DemonTowerConfig,
   log: Log = () => {},
   timeoutMs = CLAIM_TIMEOUT_MS,
+): Promise<{ ok: boolean; claimed: boolean; erro?: string }> {
+  if (!gate.startClaim()) return { ok: true, claimed: false };
+  stopRequested = false;
+  try {
+    return await claimTowerSweepInner(host, port, cfg, log, timeoutMs);
+  } finally {
+    gate.endClaim();
+  }
+}
+
+async function claimTowerSweepInner(
+  host: string,
+  port: number,
+  cfg: DemonTowerConfig,
+  log: Log,
+  timeoutMs: number,
 ): Promise<{ ok: boolean; claimed: boolean; erro?: string }> {
   const q = (tag: string, body: string) => sendCommand(host, port, tag, body);
   if ((await q("SKIL", "getv ActivityTeamTowerSingleDlg IsVisible")).bool !== true) return { ok: true, claimed: false };
@@ -102,6 +146,14 @@ export async function claimTowerSweep(
   const t0 = Date.now();
   let lastWait = "";
   while (Date.now() - t0 < timeoutMs) {
+    if (stopRequested) {
+      log("recompensa do sweep: parado pelo usuario.");
+      return { ok: false, claimed: false, erro: "parado" };
+    }
+    if (gate.cycleWaiting()) {
+      log("recompensa do sweep: o ciclo da torre comecou e fica com ela.");
+      return { ok: true, claimed: false };
+    }
     const s = await readTowerSnapshot(q);
     const { step, send } = driver.next(s, Date.now());
     if (step.kind === "done") {
