@@ -75,6 +75,8 @@ import { diagnosticFileName } from "../controller/diagnostic";
 import { collectDiagnostic } from "./diagnostic";
 import { setupUpdater } from "./updater";
 import { isLocalizationKey, MAP_RADIUS_M, parseEnts, readMapGetp, readTeamIds } from "../controller/map";
+import { MAIN_HOST_PORT } from "../controller/sessions";
+import { SessionManager } from "./sessions";
 
 // Configuracao de caminhos (pasta do LDPlayer, instancia, adb) na pasta de dados.
 function settingsPath(): string {
@@ -142,7 +144,8 @@ ipcMain.handle("settings:test", async () => {
   await refreshSerial();
   return checkEnvironment(SERIAL, settings.instance);
 });
-const HOST_PORT = 27105;
+// A mesma porta que a linha da instancia principal usa no painel de sessoes.
+const HOST_PORT = MAIN_HOST_PORT;
 
 let win: BrowserWindow | null = null;
 
@@ -792,6 +795,29 @@ ipcMain.handle("engine:restore", async () => {
     push("restauracao falhou: " + String(e));
     return { ok: false, erro: String(e) };
   }
+});
+
+// Painel de sessoes: varias instancias do LDPlayer, cada uma com porta propria.
+// As abas do painel continuam falando com a instancia da configuracao.
+const sessions = new SessionManager({
+  mainInstance: () => settings.instance,
+  mainSerial: () => SERIAL,
+  log: (m) => win?.webContents.send("sro:log", m),
+});
+
+ipcMain.handle("sessions:list", async () => sessions.list());
+
+ipcMain.handle("sessions:start", async (_e, index: number, name: string) => {
+  if (!Number.isInteger(index) || index < 0) return { ok: false, erro: "instancia invalida" };
+  if (index === settings.instance) lastLogin = {};
+  return sessions.start(index, String(name ?? index));
+});
+
+ipcMain.handle("sessions:stop", async (_e, index: number, name: string) => {
+  if (!Number.isInteger(index) || index < 0) return { ok: false, erro: "instancia invalida" };
+  // Fechar o jogo no meio de uma viagem do Treino deixaria a caca desligada.
+  if (index === settings.instance && trainRunning) return { ok: false, erro: "pare o Treino antes de fechar o jogo da instancia principal" };
+  return sessions.stop(index, String(name ?? index));
 });
 
 // Eco dos logs do renderer no stdout do main (observabilidade do watchdog).

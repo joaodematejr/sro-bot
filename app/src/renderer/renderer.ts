@@ -23,6 +23,7 @@ import { buffLabel, buffLeftText, type CharBuff, killStep } from "../controller/
 import { clearsNotice, nextNotice, noticeFromLog, type StopNotice } from "../controller/stopnotice";
 import { canLeaveScene, durationText, lineStateText, msToDayReset, serverClock, type WorldSnapshot } from "../controller/world";
 import { gameStorageKey, type GameVersion } from "../controller/settings";
+import { hpPct, sessionActions, type SessionRow, type SessionStatus } from "../controller/sessions";
 
 // Configs do painel por versao do jogo: a Europa tem conta e chars proprios, e
 // carregar as do Global nela levava a char, ponto de treino e lista do
@@ -188,6 +189,9 @@ declare global {
       vpnDisable: () => Promise<{ ok: boolean; erro?: string }>;
       vpnPing: (ip: string) => Promise<{ avgMs?: number; lossPct?: number }>;
       vpnHealth: () => Promise<void>;
+      sessionsList: () => Promise<{ ok: boolean; erro?: string; rows: SessionRow[] }>;
+      sessionStart: (index: number, name: string) => Promise<{ ok: boolean; erro?: string }>;
+      sessionStop: (index: number, name: string) => Promise<{ ok: boolean; erro?: string }>;
       autoLogin: () => Promise<{ ok: boolean; log: string }>;
       stopLogin: () => Promise<void>;
       uiLog: (m: string) => void;
@@ -3545,6 +3549,8 @@ function wire(): void {
   $("btn-vpn-ping").addEventListener("click", () => void measureVpnPing());
   void refreshVpn();
   wireNotice();
+  // Aba Sessoes: so le com ela aberta.
+  window.setInterval(() => void sessionsTick(false), SESSIONS_EVERY_MS);
   window.setInterval(() => void checkUniques(), UNIQUE_CHECK_MS);
   showContNext();
   $("act-cont").addEventListener("change", showContNext);
@@ -3629,11 +3635,114 @@ function wire(): void {
       document.querySelectorAll(".tab").forEach((t) => t.classList.remove("tab-active"));
       tab.classList.add("tab-active");
       const name = tab.dataset.tab!;
-      for (const t of ["status", "map", "chat", "stats", "activities", "tools", "ai"]) {
+      for (const t of ["status", "map", "chat", "stats", "activities", "tools", "ai", "sessions"]) {
         $(`tab-${t}`).classList.toggle("hidden", t !== name);
       }
+      if (name === "sessions") void sessionsTick(true);
     });
   });
+}
+
+// ---- Sessoes (aba Sessoes) ----
+// Uma linha por instancia do LDPlayer, lida pelo main (ldconsole list2 + CONN na
+// porta de cada uma). Le a cada 3 s com a aba aberta, uma leitura por vez.
+
+const SESSIONS_EVERY_MS = 3000;
+let sessionsBusy = false;
+
+const SESSION_COLORS: Record<SessionStatus, string> = {
+  stopped: "bg-ink-600 text-muted",
+  "no-engine": "bg-warn/15 text-warn",
+  login: "bg-info/15 text-info",
+  world: "bg-ok/15 text-ok",
+  combat: "bg-gold/15 text-gold",
+  dead: "bg-danger/15 text-danger",
+  starting: "bg-info/15 text-info",
+  stopping: "bg-info/15 text-info",
+};
+
+function sessionsVisible(): boolean {
+  return !$("tab-sessions").classList.contains("hidden");
+}
+
+function cell(text: string, cls = ""): HTMLTableCellElement {
+  const td = document.createElement("td");
+  td.className = `py-1 pr-2 align-middle ${cls}`;
+  td.textContent = text;
+  return td;
+}
+
+async function sessionAction(row: SessionRow, kind: "start" | "stop"): Promise<void> {
+  if (kind === "stop" && row.main && !window.confirm(`Fechar o jogo de ${row.name}? É a instância do painel: as atividades dela param.`)) return;
+  log(`sessao ${row.name}: ${kind === "start" ? "iniciando" : "parando"}...`);
+  // A linha mostra "iniciando..." na proxima leitura; a acao pode levar minutos.
+  const p = kind === "start" ? window.sro.sessionStart(row.index, row.name) : window.sro.sessionStop(row.index, row.name);
+  setTimeout(() => void sessionsTick(true), 300);
+  const r = await p.catch((e) => ({ ok: false, erro: String(e) }));
+  if (!r.ok) log(`sessao ${row.name}: ${r.erro ?? "falhou"}`);
+  void sessionsTick(true);
+}
+
+function drawSessions(rows: SessionRow[]): void {
+  const body = $("sess-rows");
+  body.replaceChildren(
+    ...rows.map((row) => {
+      const tr = document.createElement("tr");
+      tr.className = "border-t border-line";
+      const name = cell(row.name, "text-gray-100");
+      name.title = `indice ${row.index} · adb ${row.serial}`;
+      if (row.main) {
+        const tag = document.createElement("span");
+        tag.className = "pill bg-gold/15 text-gold ml-2";
+        tag.textContent = "painel";
+        name.append(tag);
+      }
+      const st = document.createElement("td");
+      st.className = "py-1 pr-2 align-middle";
+      const pill = document.createElement("span");
+      pill.className = `pill ${SESSION_COLORS[row.status]}`;
+      pill.textContent = row.statusText;
+      st.append(pill);
+      const p = row.player;
+      const who = p?.ok ? `${p.name ?? "?"}${p.level !== undefined ? ` · Lv ${p.level}` : ""}` : "-";
+      const hp = hpPct(p);
+      const msg = cell(row.lastMsg ?? "", "text-xs text-muted max-w-xs truncate");
+      msg.title = row.lastMsg ?? "";
+      const acts = document.createElement("td");
+      acts.className = "py-1 text-right whitespace-nowrap";
+      const can = sessionActions(row.status);
+      for (const [kind, label, cls] of [["start", "Iniciar", "btn btn-gold"], ["stop", "Parar", "btn"]] as const) {
+        const b = document.createElement("button");
+        b.className = `${cls} ml-1`;
+        b.textContent = label;
+        b.disabled = !can[kind];
+        b.classList.toggle("opacity-40", b.disabled);
+        b.addEventListener("click", () => void sessionAction(row, kind));
+        acts.append(b);
+      }
+      tr.append(name, cell(String(row.port), "font-mono text-xs"), st, cell(who), cell(hp === undefined ? "-" : `${hp}%`, "font-mono text-xs"), msg, acts);
+      return tr;
+    }),
+  );
+}
+
+async function sessionsTick(force: boolean): Promise<void> {
+  if (!sessionsVisible() || sessionsBusy) return;
+  if (!force && document.hidden) return;
+  sessionsBusy = true;
+  try {
+    const r = await window.sro.sessionsList();
+    const err = $("sess-error");
+    err.classList.toggle("hidden", r.ok);
+    err.textContent = r.erro ?? "";
+    drawSessions(r.rows);
+    $("sess-updated").textContent = `atualizado ${new Date().toLocaleTimeString()}`;
+  } catch (e) {
+    $("sess-error").classList.remove("hidden");
+    $("sess-error").textContent = `leitura falhou: ${String(e)}`;
+  } finally {
+    sessionsBusy = false;
+  }
 }
 
 // ---- Mapa ao vivo (aba Mapa) ----

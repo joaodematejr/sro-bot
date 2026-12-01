@@ -121,6 +121,10 @@ contextBridge.exposeInMainWorld("sro", {
   histEvent: (ev: unknown) => ipcRenderer.invoke("hist:event", ev),
   histSummary: (hours: number) => ipcRenderer.invoke("hist:summary", hours),
   diagExport: (local: Record<string, string>, log: string) => ipcRenderer.invoke("diag:export", local, log),
+  // Painel de sessoes (uma linha por instancia do LDPlayer).
+  sessionsList: () => ipcRenderer.invoke("sessions:list"),
+  sessionStart: (index: number, name: string) => ipcRenderer.invoke("sessions:start", index, name),
+  sessionStop: (index: number, name: string) => ipcRenderer.invoke("sessions:stop", index, name),
   autoLogin: () => ipcRenderer.invoke("engine:autologin"),
   stopLogin: () => ipcRenderer.invoke("engine:loginstop"),
   uiLog: (m: string) => ipcRenderer.send("ui:log", m),

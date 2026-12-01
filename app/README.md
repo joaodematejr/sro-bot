@@ -62,7 +62,9 @@ src/controller/          controlador multi-instancia + cli.ts
 
 ## Pendente
 
-- Grid com varias instancias e abas de atividades ligadas ao controlador.
+- Atividades (Treino, login, Continental...) por instancia: a aba Sessoes ja
+  inicia, para e acompanha cada instancia do LDPlayer, mas as atividades seguem
+  so na instancia do painel.
 - Deteccao de kills por evento (hook no engine) ainda inconclusiva; fallback por
   polling da lista de entidades documentado em `engine/DISCOVERY.md`.
 
