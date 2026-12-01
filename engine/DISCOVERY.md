@@ -192,6 +192,7 @@ Tudo confirmado contra a tela. Prefixos: `D` = `ActivityTeamTowerSingleDlg`,
 | Claim do sweep | `callsn D OnGetReward 1` | fecha o frame; `_sweep_finished` 1 -> 0, `T sweepfloor` 1 -> 0, `refreshcount` -> 0, `refreshResult` -> 1.0; chat "Receive Gold*195" |
 | Sweeps restantes | `GETP B mResetNum GetText` ("Sweep[6acb3b] 0/1") | bate com o "Sweep 0/1" da tela |
 | Sweep rodando | `GETP D _in_sweeping` | |
+| Sweep terminou | `getv D IsVisible` + `GETP B mSweepResult IsVisible` | o sweep e por tempo; em 2026-12-01 06:00, com o ciclo das 18:00 tendo mandado o `OnStartSweep` e fechado o dialogo, o dialogo estava na tela com o resultado ("1.0x", 5/5 refreshes, "Sweep 0/1") sem ninguem abrir. O Dlg tem `get_SweepFinished`, `OnShowSweepResultFrame` e `LateShowSweepFrame` (`FIND TeamTower`). As 06:14 o Dlg tinha sido descarregado (`_doc` e `m_uiBehaviour` nulos, `_sweep_finished` 0) |
 | First Bonus pendente | `getv D HasFirstRewardRedPoint` | bolinha vermelha do botao; vale com o Dlg na tela (escondido fica velho) |
 | Andar mais alto passado | `GETP T maxlevel` | 1 com a tela em "Floor 2"; 13 depois de cair no 14 |
 | Topo da torre | `GETP D _tower_max_floor` | 300 |

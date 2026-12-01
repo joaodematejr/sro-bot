@@ -245,6 +245,44 @@ function towerStep(s: TowerSnapshot, cfg: DemonTowerConfig, p: TowerProgress): T
   return { kind: "wait", reason: `subindo, andar ${towerFloor(s)}` };
 }
 
+// Frame do resultado do sweep na tela: rerola com os refreshes gratis ate o
+// multiple pedido, depois pega a recompensa.
+function sweepResultStep(s: TowerSnapshot, cfg: DemonTowerConfig): TowerStep {
+  const reroll = cfg.refreshRewardRatio > 0 && s.multiple < cfg.refreshRewardRatio - 1e-3;
+  if (reroll && s.freeRefreshes > 0) {
+    if (s.multipleText !== multipleLabel(s.multiple)) return { kind: "wait", reason: "multiple animando" };
+    return act("refresh", `free refresh (${multipleLabel(s.multiple)}, ${s.freeRefreshes} gratis)`,
+      `callsn ${DLG} OnRefreshReward 1`, 4000);
+  }
+  return act("getreward", `pegar a recompensa do sweep em ${multipleLabel(s.multiple)}`,
+    `callsn ${DLG} OnGetReward 1`);
+}
+
+// So pegar a recompensa do sweep que terminou. O sweep e por tempo: o ciclo das
+// 18:00 manda o OnStartSweep e fecha; horas depois o jogo abre sozinho o dialogo
+// com o resultado (visto em 2026-12-01 06:00, o dialogo na tela com "1.0x" e 5/5
+// refreshes sem ninguem abrir), que antes ficava ali ate o ciclo do dia seguinte.
+// Nunca entra na torre nem manda sweep; com o dialogo fechado nao faz nada.
+export function nextSweepClaimStep(s: TowerSnapshot | null, cfg: DemonTowerConfig, p: TowerProgress): TowerStep {
+  if (!s) return { kind: "wait", reason: "engine fora" };
+  if (inTower(s)) return { kind: "done", reason: "char na torre" };
+  if (!s.inWorld) return { kind: "wait", reason: "fora de mundo" };
+  if (p.closeSent)
+    return s.dialog
+      ? act("close", "fechar o dialogo", `callsn ${DLG} OnCloseDlg 1`, 3000)
+      : { kind: "done", reason: "recompensa do sweep tratada" };
+  if (!s.dialog) return { kind: "done", reason: "dialogo da torre fechado" };
+  if (s.sleeping) return act("wake", "sair do modo sono", "calls XSleepModeUI SetVisible 1 0");
+  if (s.summary) return act("summary", "fechar o resumo", "callsn XBattleRewardDlg _OnClicked2 1");
+  if (!s.dataReady) {
+    if (p.dialogMs < DATA_WAIT_MS) return { kind: "wait", reason: "esperando os dados da torre" };
+    return act("close", "fechar o dialogo (dados da torre nao chegaram)", `callsn ${DLG} OnCloseDlg 1`);
+  }
+  if (s.sweepResult) return sweepResultStep(s, cfg);
+  if (s.sweepFrame) return act("closesweep", "fechar o popup do sweep", `callsn ${DLG} OnCloseSweep 1`);
+  return act("close", "fechar o dialogo", `callsn ${DLG} OnCloseDlg 1`);
+}
+
 // Ordem importa: o que fica POR CIMA (sono, resumo, frames do dialogo) sai
 // primeiro, senao o handler e chamado com a tela errada e lanca excecao.
 export function nextTowerStep(s: TowerSnapshot | null, cfg: DemonTowerConfig, p: TowerProgress): TowerStep {
@@ -267,16 +305,7 @@ export function nextTowerStep(s: TowerSnapshot | null, cfg: DemonTowerConfig, p:
       return act("reload", "reabrir o dialogo (dados da torre nao chegaram)", `callsn ${DLG} OnCloseDlg 1`);
     return act("close", "fechar o dialogo (dados da torre nao chegaram)", `callsn ${DLG} OnCloseDlg 1`);
   }
-  if (s.sweepResult) {
-    const reroll = cfg.refreshRewardRatio > 0 && s.multiple < cfg.refreshRewardRatio - 1e-3;
-    if (reroll && s.freeRefreshes > 0) {
-      if (s.multipleText !== multipleLabel(s.multiple)) return { kind: "wait", reason: "multiple animando" };
-      return act("refresh", `free refresh (${multipleLabel(s.multiple)}, ${s.freeRefreshes} gratis)`,
-        `callsn ${DLG} OnRefreshReward 1`, 4000);
-    }
-    return act("getreward", `pegar a recompensa do sweep em ${multipleLabel(s.multiple)}`,
-      `callsn ${DLG} OnGetReward 1`);
-  }
+  if (s.sweepResult) return sweepResultStep(s, cfg);
   if (s.sweepFrame) return act("closesweep", "fechar o popup do sweep", `callsn ${DLG} OnCloseSweep 1`);
   if (s.firstPassPanel) {
     if (s.firstPassRed) return act("takeall", "Receive all do First Bonus", `callsn ${DLG} _OnFirstPassRewardTakeAlLClicked 1`);
@@ -308,11 +337,13 @@ export class TowerDriver {
   private lastBody = "";
   private lastAt = 0;
 
-  constructor(public cfg: DemonTowerConfig = DEFAULT_TOWER_CONFIG) {}
+  // "cycle": o ciclo do dia (sobe, sweep, recompensa); "claim": so a recompensa
+  // do sweep que ja terminou (nextSweepClaimStep).
+  constructor(public cfg: DemonTowerConfig = DEFAULT_TOWER_CONFIG, public mode: "cycle" | "claim" = "cycle") {}
 
   next(s: TowerSnapshot | null, now: number): { step: TowerStep; send: boolean } {
     this.progress = trackTower(this.progress, s, now);
-    const step = nextTowerStep(s, this.cfg, this.progress);
+    const step = this.mode === "claim" ? nextSweepClaimStep(s, this.cfg, this.progress) : nextTowerStep(s, this.cfg, this.progress);
     if (step.kind !== "act") return { step, send: false };
     const cooldown = step.cooldownMs ?? SAME_ACTION_COOLDOWN_MS;
     if (step.body === this.lastBody && now - this.lastAt < cooldown) return { step, send: false };

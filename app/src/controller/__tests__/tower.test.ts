@@ -11,6 +11,7 @@ import {
   sweepsLeftOf,
   multipleLabel,
   newTowerProgress,
+  nextSweepClaimStep,
   nextTowerStep,
   type TowerProgress,
   type TowerSnapshot,
@@ -192,4 +193,47 @@ test("TowerDriver: refresh espera 4 s antes de rerolar de novo", () => {
   assert.equal(d.next(res, 0).send, true);
   assert.equal(d.next(res, 2000).send, false);
   assert.equal(d.next(res, 4000).send, true);
+});
+
+// Em 2026-12-01 06:00 o jogo tinha aberto sozinho o dialogo com o resultado do
+// sweep das 18:00 (1.0x, 5/5 refreshes); antes ficava ali ate o ciclo seguinte.
+function claimId(s: TowerSnapshot | null, cfg: DemonTowerConfig = DEFAULT_TOWER_CONFIG, p: TowerProgress = newTowerProgress()): string {
+  const st = nextSweepClaimStep(s, cfg, p);
+  return st.kind === "act" ? st.id : st.kind;
+}
+
+test("recompensa do sweep: rerola ate o multiple pedido e pega", () => {
+  const res = { sweepResult: true, multiple: 1.0, multipleText: "1.0x", freeRefreshes: 5, sweepsLeft: 0 };
+  assert.equal(claimId(snap(res)), "refresh");
+  assert.equal(claimId(snap({ ...res, multipleText: "1.4x" })), "wait"); // animando
+  assert.equal(claimId(snap({ ...res, multiple: 1.3, multipleText: "1.3x" })), "getreward");
+  assert.equal(claimId(snap({ ...res, freeRefreshes: 0 })), "getreward");
+  assert.equal(claimId(snap(res), { ...DEFAULT_TOWER_CONFIG, refreshRewardRatio: 0 }), "getreward");
+});
+
+test("recompensa do sweep: nunca entra nem manda sweep, e fecha no fim", () => {
+  // Andar abaixo do topo, sweep sobrando e First Bonus: o ciclo entraria; o claim fecha.
+  const idle = snap({ maxLevel: 204, sweepsLeft: 1 });
+  assert.equal(id(idle), "enter");
+  assert.equal(claimId(idle), "close");
+  assert.equal(claimId(snap({ sweepFrame: true })), "closesweep");
+  const closing = { ...newTowerProgress(), closeSent: true };
+  assert.equal(claimId(snap({}), DEFAULT_TOWER_CONFIG, closing), "close");
+  assert.equal(claimId(snap({ dialog: false }), DEFAULT_TOWER_CONFIG, closing), "done");
+});
+
+test("recompensa do sweep: sem dialogo, na torre ou fora de mundo nao mexe", () => {
+  assert.equal(claimId(snap({ dialog: false })), "done");
+  assert.equal(claimId(snap({ sceneType: 16, sceneId: 102010 })), "done");
+  assert.equal(claimId(snap({ inWorld: false })), "wait");
+  assert.equal(claimId(null), "wait");
+  assert.equal(claimId(snap({ dataReady: false })), "wait");
+  assert.equal(claimId(snap({ dataReady: false }), DEFAULT_TOWER_CONFIG, { ...newTowerProgress(), dialogMs: 7000 }), "close");
+});
+
+test("recompensa do sweep: driver em modo claim usa o passo do claim", () => {
+  const d = new TowerDriver(DEFAULT_TOWER_CONFIG, "claim");
+  const r = d.next(snap({ maxLevel: 204, sweepsLeft: 1 }), 1000);
+  assert.equal(r.step.kind === "act" && r.step.id, "close");
+  assert.equal(r.send, true);
 });
