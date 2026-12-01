@@ -16,6 +16,7 @@ import {
   otherGameOpen,
   otherGameText,
   parseGameVersion,
+  parseLegacyInstance,
   LD_UNSTICK_AFTER_MS,
   parseMumuInfo,
   parseTasklist,
@@ -198,4 +199,24 @@ test("gameStorageKey prefixa as configs por instancia e deixa as do app", () => 
   assert.equal(gameStorageKey("trainConfig", "eu", 2), "i2:eu:trainConfig");
   assert.equal(gameStorageKey("mapZoom", "eu", 2), "mapZoom");
   assert.equal(gameStorageKey("activeInstance", "global", 1), "activeInstance");
+});
+
+// Quem ja usava outra instancia (a Instancia da aba Ferramentas) gravava nos nomes
+// sem sufixo: essa instancia continua dona deles, e a 0 passa a ter os seus.
+test("a instancia dona dos nomes antigos fica sem sufixo e sem prefixo", () => {
+  assert.equal(gameFileName("login-cred.bin", "global", 1, 1), "login-cred.bin");
+  assert.equal(gameFileName("login-cred.bin", "eu", 1, 1), "login-cred-eu.bin");
+  assert.equal(gameFileName("login-cred.bin", "global", 0, 1), "login-cred-i0.bin");
+  assert.equal(gameStorageKey("trainConfig", "global", 1, 1), "trainConfig");
+  assert.equal(gameStorageKey("trainConfig", "eu", 0, 1), "i0:eu:trainConfig");
+  assert.equal(gameStorageKey("legacyInstance", "global", 0, 1), "legacyInstance");
+});
+
+test("parseLegacyInstance aceita so indice valido", () => {
+  assert.equal(parseLegacyInstance({ instance: 2 }), 2);
+  assert.equal(parseLegacyInstance({ instance: 0 }), 0);
+  assert.equal(parseLegacyInstance({ instance: -1 }), undefined);
+  assert.equal(parseLegacyInstance({ instance: 1.5 }), undefined);
+  assert.equal(parseLegacyInstance({ instance: "1" }), undefined);
+  assert.equal(parseLegacyInstance(null), undefined);
 });

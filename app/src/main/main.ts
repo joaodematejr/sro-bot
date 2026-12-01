@@ -26,7 +26,7 @@ import {
   stopGame,
 } from "./inject";
 import { type GameState, reconnectPlan } from "../controller/libstate";
-import { type AppSettings, consolePath, gameFileName, normalizeSettings, otherGameText, resolveAdb, serialFor } from "../controller/settings";
+import { type AppSettings, consolePath, gameFileName, normalizeSettings, otherGameText, parseLegacyInstance, resolveAdb, serialFor } from "../controller/settings";
 import { adbBin, setAdbBin, setEmulator } from "./adbbin";
 import { chatChannelId, chatSendCheck, parseTzOffset, readChatChannel, sayBody } from "../controller/chat";
 import { parseBufs } from "../controller/charstatus";
@@ -98,10 +98,33 @@ let SERIAL = process.env.SRO_SERIAL ?? serialFor(settings);
 // Zera quando o jogo reabre; login manual fica sem servidor conhecido.
 let lastLogin: { name?: string; server?: string } = {};
 
+// Instancia dona dos nomes antigos dos arquivos e das chaves da conta. Antes da
+// lista de instancias tudo ia pros nomes sem sufixo, qualquer que fosse a
+// instancia configurada (aba Ferramentas, LDPlayer ou MuMu). Na 1a carga sem o
+// arquivo, a instancia configurada agora vira a dona e fica gravada, pra uma
+// troca depois nao levar os dados dela pra outra.
+function loadLegacyInstance(current: number): number {
+  const file = path.join(app.getPath("userData"), "legacy-instance.json");
+  try {
+    const n = parseLegacyInstance(JSON.parse(fs.readFileSync(file, "utf8")));
+    if (n !== undefined) return n;
+  } catch {
+    /* sem arquivo: grava abaixo */
+  }
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ instance: current }, null, 2));
+  } catch {
+    /* sem gravar: vale pra esta execucao */
+  }
+  return current;
+}
+const LEGACY_INSTANCE = loadLegacyInstance(settings.instance);
+
 // Arquivo da versao do jogo e da instancia em uso na pasta de dados (o Global na
-// instancia 0 no nome antigo). Cada instancia e uma conta.
+// instancia dona dos nomes antigos, no nome antigo). Cada instancia e uma conta.
 function gameDataPath(base: string): string {
-  return path.join(app.getPath("userData"), gameFileName(base, settings.game, settings.instance));
+  return path.join(app.getPath("userData"), gameFileName(base, settings.game, settings.instance, LEGACY_INSTANCE));
 }
 
 function applySettings(s: AppSettings): void {
@@ -128,7 +151,7 @@ applySettings(settings);
 
 ipcMain.handle("settings:get", async () => {
   await refreshSerial();
-  return { settings, serial: SERIAL, adb: adbBin() };
+  return { settings, serial: SERIAL, adb: adbBin(), legacyInstance: LEGACY_INSTANCE };
 });
 
 ipcMain.handle("settings:set", async (_e, raw: Partial<AppSettings>) => {
@@ -138,7 +161,7 @@ ipcMain.handle("settings:set", async (_e, raw: Partial<AppSettings>) => {
   applySettings(s);
   await refreshSerial();
   const warn = fs.existsSync(consolePath(s)) ? "" : `${consolePath(s)} nao achado`;
-  return { settings, serial: SERIAL, adb: adbBin(), warn };
+  return { settings, serial: SERIAL, adb: adbBin(), legacyInstance: LEGACY_INSTANCE, warn };
 });
 
 ipcMain.handle("settings:test", async () => {
@@ -830,7 +853,7 @@ ipcMain.handle("sessions:usepanel", async (_e, index: number, botRunning: boolea
   await refreshSerial();
   lastLogin = {};
   await sessions.rebindPanel(old, oldSerial, index);
-  return { ok: true, view: { settings, serial: SERIAL, adb: adbBin() } };
+  return { ok: true, view: { settings, serial: SERIAL, adb: adbBin(), legacyInstance: LEGACY_INSTANCE } };
 });
 
 // Eco dos logs do renderer no stdout do main (observabilidade do watchdog).

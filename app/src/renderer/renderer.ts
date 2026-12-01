@@ -48,10 +48,23 @@ function readActiveInstance(): number {
   }
 }
 const ACTIVE_INSTANCE = readActiveInstance();
+// Instancia dona das chaves sem prefixo (a que estava configurada antes da lista
+// de instancias). Vem do main (legacy-instance.json) e fica em "legacyInstance";
+// sem ela ainda, a ativa (o showSettings corrige e recarrega).
+function readLegacyInstance(): number {
+  try {
+    const raw = localStorage.getItem("legacyInstance");
+    const n = Number(raw);
+    return raw !== null && Number.isInteger(n) && n >= 0 ? n : ACTIVE_INSTANCE;
+  } catch {
+    return ACTIVE_INSTANCE;
+  }
+}
+const LEGACY_INSTANCE = readLegacyInstance();
 const gameStore = {
-  getItem: (k: string) => localStorage.getItem(gameStorageKey(k, ACTIVE_GAME, ACTIVE_INSTANCE)),
-  setItem: (k: string, v: string) => localStorage.setItem(gameStorageKey(k, ACTIVE_GAME, ACTIVE_INSTANCE), v),
-  removeItem: (k: string) => localStorage.removeItem(gameStorageKey(k, ACTIVE_GAME, ACTIVE_INSTANCE)),
+  getItem: (k: string) => localStorage.getItem(gameStorageKey(k, ACTIVE_GAME, ACTIVE_INSTANCE, LEGACY_INSTANCE)),
+  setItem: (k: string, v: string) => localStorage.setItem(gameStorageKey(k, ACTIVE_GAME, ACTIVE_INSTANCE, LEGACY_INSTANCE), v),
+  removeItem: (k: string) => localStorage.removeItem(gameStorageKey(k, ACTIVE_GAME, ACTIVE_INSTANCE, LEGACY_INSTANCE)),
 };
 
 interface TgSettings {
@@ -306,6 +319,7 @@ interface SettingsView {
   settings: SettingsUi;
   serial: string;
   adb: string;
+  legacyInstance?: number; // instancia dona das chaves sem prefixo
   warn?: string;
 }
 
@@ -313,12 +327,15 @@ function showSettings(v: SettingsView): void {
   // Versao trocada (ou a 1a vez com a Europa ja escolhida): as configs carregadas
   // sao da outra versao, entao grava a nova e recarrega o painel. So recarrega se
   // a gravacao pegou, pra nao entrar em loop sem localStorage.
-  // A instancia tambem: cada uma e uma conta, com configs proprias.
-  if (v.settings.game !== ACTIVE_GAME || v.settings.instance !== ACTIVE_INSTANCE) {
+  // A instancia tambem: cada uma e uma conta, com configs proprias. E a dona das
+  // chaves sem prefixo, que o main informa.
+  const legacy = v.legacyInstance ?? LEGACY_INSTANCE;
+  if (v.settings.game !== ACTIVE_GAME || v.settings.instance !== ACTIVE_INSTANCE || legacy !== LEGACY_INSTANCE) {
     try {
       localStorage.setItem("activeGame", v.settings.game);
       localStorage.setItem("activeInstance", String(v.settings.instance));
-      if (readActiveGame() === v.settings.game && readActiveInstance() === v.settings.instance) {
+      localStorage.setItem("legacyInstance", String(legacy));
+      if (readActiveGame() === v.settings.game && readActiveInstance() === v.settings.instance && readLegacyInstance() === legacy) {
         location.reload();
         return;
       }
