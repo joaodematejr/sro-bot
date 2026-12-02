@@ -42,6 +42,8 @@ O passo a passo de uso para quem só quer rodar o EXE está em
 
 ## Como funciona
 
+[![Architecture diagram](https://gitdiagram.com/diagram-badge.svg)](https://gitdiagram.com/joaodematejr/sro-bot?utm_source=readme&utm_medium=badge)
+
 ```
  Windows                                   Emulador Android (arm64 sob tradução)
  +---------------------------+   adb       +--------------------------------+
