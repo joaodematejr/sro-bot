@@ -3,6 +3,7 @@
 // manda o comando, ate o ciclo fechar. Substitui a versao por tempo (que
 // tambem pagava o "Sweep now" com OnQuickStartSweep).
 
+import { PerAccount, StopFlags } from "../controller/accounts";
 import { type DemonTowerConfig, readTowerSnapshot, TowerDriver, TowerGate } from "../controller/tower";
 import { hpPercent, readEnemiesAround, readTrainSnapshot, safeToStopHunt } from "../controller/train";
 import { queryPlayer, sendCommand } from "./engine";
@@ -16,13 +17,13 @@ const RUN_TIMEOUT_MS = 4 * 60 * 60 * 1000;
 // Rerolar 5x e pegar leva uns 30 s; passou disso, algo travou a tela.
 const CLAIM_TIMEOUT_MS = 2 * 60 * 1000;
 
-let stopRequested = false;
-// Ciclo e claim nunca juntos no dialogo (ver TowerGate).
-const gate = new TowerGate();
+const stops = new StopFlags();
+// Ciclo e claim nunca juntos no dialogo da mesma conta (ver TowerGate).
+const gates = new PerAccount(() => new TowerGate());
 
 // Pede pro ciclo em andamento parar na proxima volta (botao Parar bot).
-export function stopDemonTower(): void {
-  stopRequested = true;
+export function stopDemonTower(port: number): void {
+  stops.request(port);
 }
 
 export async function runDemonTower(
@@ -32,21 +33,21 @@ export async function runDemonTower(
   log: Log = () => {},
   timeoutMs = RUN_TIMEOUT_MS,
 ): Promise<{ ok: boolean; erro?: string }> {
-  stopRequested = false;
-  gate.startCycle();
+  stops.clear(port);
+  gates.get(port).startCycle();
   try {
     // Um claim no meio sai na proxima volta (~1,5 s); o teto e so defesa.
-    if (gate.claimRunning()) log("esperando a recompensa do sweep em andamento sair do dialogo.");
+    if (gates.get(port).claimRunning()) log("esperando a recompensa do sweep em andamento sair do dialogo.");
     const t0 = Date.now();
-    while (gate.claimRunning() && Date.now() - t0 < CLAIM_TIMEOUT_MS) await sleep(300);
-    if (gate.claimRunning()) return { ok: false, erro: "recompensa do sweep presa no dialogo" };
-    if (stopRequested) {
+    while (gates.get(port).claimRunning() && Date.now() - t0 < CLAIM_TIMEOUT_MS) await sleep(300);
+    if (gates.get(port).claimRunning()) return { ok: false, erro: "recompensa do sweep presa no dialogo" };
+    if (stops.has(port)) {
       log("parado pelo usuario.");
       return { ok: false, erro: "parado" };
     }
     return await runDemonTowerCycle(host, port, cfg, log, timeoutMs);
   } finally {
-    gate.endCycle();
+    gates.get(port).endCycle();
   }
 }
 
@@ -80,7 +81,7 @@ async function runDemonTowerCycle(
     await q("SKIL", '{"on":0}');
   };
   while (Date.now() - t0 < timeoutMs) {
-    if (stopRequested) {
+    if (stops.has(port)) {
       await finish();
       log("parado pelo usuario.");
       return { ok: false, erro: "parado" };
@@ -121,12 +122,12 @@ export async function claimTowerSweep(
   log: Log = () => {},
   timeoutMs = CLAIM_TIMEOUT_MS,
 ): Promise<{ ok: boolean; claimed: boolean; erro?: string }> {
-  if (!gate.startClaim()) return { ok: true, claimed: false };
-  stopRequested = false;
+  if (!gates.get(port).startClaim()) return { ok: true, claimed: false };
+  stops.clear(port);
   try {
     return await claimTowerSweepInner(host, port, cfg, log, timeoutMs);
   } finally {
-    gate.endClaim();
+    gates.get(port).endClaim();
   }
 }
 
@@ -146,11 +147,11 @@ async function claimTowerSweepInner(
   const t0 = Date.now();
   let lastWait = "";
   while (Date.now() - t0 < timeoutMs) {
-    if (stopRequested) {
+    if (stops.has(port)) {
       log("recompensa do sweep: parado pelo usuario.");
       return { ok: false, claimed: false, erro: "parado" };
     }
-    if (gate.cycleWaiting()) {
+    if (gates.get(port).cycleWaiting()) {
       log("recompensa do sweep: o ciclo da torre comecou e fica com ela.");
       return { ok: true, claimed: false };
     }

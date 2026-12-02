@@ -11,14 +11,8 @@ type Query = (tag: string, body: string) => Promise<Record<string, unknown>>;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const num = (r: Record<string, unknown>) => (r.ok === true && typeof r.int === "number" ? r.int : undefined);
 
-let file = "";
-
-// Arquivo da versao do jogo em uso (os buffs sao do char daquela versao).
-export function setBoosterFile(f: string): void {
-  file = f;
-}
-
-function load(): Record<string, unknown> {
+// O arquivo e da conta (versao do jogo e instancia): quem chama passa o dela.
+function load(file: string): Record<string, unknown> {
   try {
     return JSON.parse(fs.readFileSync(file, "utf8"));
   } catch {
@@ -26,9 +20,9 @@ function load(): Record<string, unknown> {
   }
 }
 
-function saveUntil(key: BuffKey, until: number, name: string): void {
+function saveUntil(file: string, key: BuffKey, until: number, name: string): void {
   if (!file) return;
-  const saved = load();
+  const saved = load(file);
   // Formato antigo ({until} do Exp Booster) vira o novo, por grupo.
   if (typeof saved.until === "number") {
     saved.exp = { until: saved.until, name: saved.name };
@@ -65,11 +59,11 @@ async function hasBuff(q: Query, id: number): Promise<boolean | undefined> {
 }
 
 // Usa um item de cada grupo ligado que nao tenha buff valendo (com o app sabendo).
-export async function maybeUseBuffs(q: Query, on: Partial<Record<BuffKey, boolean>>, log: (m: string) => void): Promise<void> {
+export async function maybeUseBuffs(q: Query, on: Partial<Record<BuffKey, boolean>>, log: (m: string) => void, file: string): Promise<void> {
   for (const g of BUFF_GROUPS) {
     if (!on[g.key]) continue;
     const active = g.buffId !== undefined ? await hasBuff(q, g.buffId).catch(() => undefined) : undefined;
-    if (!buffDue(active, untilOf(load(), g.key), Date.now())) continue;
+    if (!buffDue(active, untilOf(load(file), g.key), Date.now())) continue;
     const counts: Record<number, number | undefined> = {};
     for (const it of g.items) counts[it.id] = await stock(q, it.id);
     const b = pickBuff(g.items, counts);
@@ -81,11 +75,11 @@ export async function maybeUseBuffs(q: Query, on: Partial<Record<BuffKey, boolea
     await sleep(2500);
     const after = await stock(q, b.id);
     if (after !== undefined && after < before) {
-      saveUntil(g.key, boosterUntil(b, Date.now()), b.name);
+      saveUntil(file, g.key, boosterUntil(b, Date.now()), b.name);
       log(`${g.label} ativado: ${b.name} (sobram ${after}).`);
     } else {
       // Nao gastou: tenta de novo daqui a 10 min (sem martelar o servidor).
-      saveUntil(g.key, Date.now() + 10 * 60 * 1000, b.name);
+      saveUntil(file, g.key, Date.now() + 10 * 60 * 1000, b.name);
       log(`${g.label}: ${b.name} nao foi usado (o jogo recusou); tento de novo em 10 min.`);
     }
   }

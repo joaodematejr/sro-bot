@@ -1,6 +1,7 @@
 // Missao principal por metodo: le o estado (readMainQuestSnapshot), decide UMA acao
 // e manda, ate concluir, falhar, estourar o tempo da passada ou o Parar.
 
+import { StopFlags } from "../controller/accounts";
 import {
   afterMainQuestAction,
   type MainQuestConfig,
@@ -20,10 +21,10 @@ const SAME_ACTION_COOLDOWN_MS = 4000;
 // pro proximo Iniciar bot (ou marcar "Ativa" de novo).
 const RUN_TIMEOUT_MS = 60 * 60 * 1000;
 
-let stopRequested = false;
+const stops = new StopFlags();
 
-export function stopMainQuest(): void {
-  stopRequested = true;
+export function stopMainQuest(port: number): void {
+  stops.request(port);
 }
 
 export async function runMainQuest(
@@ -32,7 +33,7 @@ export async function runMainQuest(
   cfg: MainQuestConfig,
   log: Log = () => {},
 ): Promise<{ ok: boolean; erro?: string; completed?: number }> {
-  stopRequested = false;
+  stops.clear(port);
   const p0 = await queryPlayer(host, port);
   if (!p0.ok) {
     log("char nao esta em mundo; nao iniciado.");
@@ -44,7 +45,7 @@ export async function runMainQuest(
   let lastAt = 0;
   let lastWait = "";
   const t0 = Date.now();
-  while (!stopRequested && Date.now() - t0 < RUN_TIMEOUT_MS) {
+  while (!stops.has(port) && Date.now() - t0 < RUN_TIMEOUT_MS) {
     const now = Date.now();
     const s = await readMainQuestSnapshot(q);
     prog = trackMainQuest(prog, s, now);
@@ -73,7 +74,7 @@ export async function runMainQuest(
     }
     await sleep(POLL_MS);
   }
-  if (stopRequested) {
+  if (stops.has(port)) {
     log("parado.");
     return { ok: false, erro: "parado", completed: prog.completed.length };
   }

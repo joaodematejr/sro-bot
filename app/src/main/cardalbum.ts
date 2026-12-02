@@ -3,6 +3,7 @@
 // estrela quando o grupo completa e quebra apenas excedentes seguros acima do
 // necessario ate StarLevelMAX.
 
+import { PerAccount, StopFlags } from "../controller/accounts";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -28,13 +29,14 @@ const SERVER_WAIT_MS = 1800;
 const PRE_STEP_WAIT_MS = 300;
 const MAX_STEPS = 80;
 
-let stopRequested = false;
+const stops = new StopFlags();
 let cacheFile = "";
 let staticCache = createCardStaticCache();
-let lastAlbumSnapshot: CardAlbumSnapshot | null = null;
+// Ultimo album lido por conta (porta do engine); o Continental usa o da conta dele.
+const lastAlbum = new PerAccount<CardAlbumSnapshot | null>(() => null);
 
-export function getLastAlbumSnapshot(): CardAlbumSnapshot | null {
-  return lastAlbumSnapshot;
+export function getLastAlbumSnapshot(port: number): CardAlbumSnapshot | null {
+  return lastAlbum.get(port);
 }
 
 export function setCardAlbumDir(dir: string): void {
@@ -58,8 +60,8 @@ function saveCache(): void {
   }
 }
 
-export function stopCardAlbum(): void {
-  stopRequested = true;
+export function stopCardAlbum(port: number): void {
+  stops.request(port);
 }
 
 export async function previewCardAlbum(
@@ -88,7 +90,7 @@ export async function previewCardAlbum(
       log("nao foi possivel carregar todo o album de cards (leitura incompleta; nada quebrado).");
       return { ok: false, erro: "tabelas do album incompletas" };
     }
-    lastAlbumSnapshot = s;
+    lastAlbum.set(port, s);
     saveCache();
     const surplus = computeCardSurplus(s, cfg);
     let readySets = 0;
@@ -120,7 +122,7 @@ export async function runCardAlbum(
   cfg: CardAlbumConfig,
   log: Log = () => {},
 ): Promise<{ ok: boolean; erro?: string; activated?: number; upgraded?: number; broken?: number; surplus?: CardSurplusItem[] }> {
-  stopRequested = false;
+  stops.clear(port);
   const p0 = await queryPlayer(host, port);
   if (!p0.ok) {
     log("char nao esta em mundo; nao iniciado.");
@@ -134,13 +136,13 @@ export async function runCardAlbum(
 
   try {
     for (let i = 0; i < MAX_STEPS; i++) {
-      if (stopRequested) {
+      if (stops.has(port)) {
         log("parado.");
         return { ok: false, erro: "parado", activated, upgraded, broken };
       }
       const s = await readCardAlbumSnapshot(client.request, staticCache);
       if (s?.tablesLoaded) {
-        lastAlbumSnapshot = s;
+        lastAlbum.set(port, s);
         saveCache();
       }
       const step = nextCardAlbumStep(s, cfg, tried);

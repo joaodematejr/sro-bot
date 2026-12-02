@@ -1,6 +1,7 @@
 // Loop de execucao do Guild Boss. Mapeado 100% por metodos de engine, sem cliques
 // em coordenadas.
 
+import { StopFlags } from "../controller/accounts";
 import { BERSERK_CLICK, BERSERK_EVERY_MS, BERSERK_VISIBLE, DEVIL_CLICK, DEVIL_EVERY_MS } from "../controller/berserk";
 import {
   afterGuildBossStep,
@@ -32,10 +33,10 @@ const ARENA_TICK_MS = 300;
 const LEFT_ARENA_READS = 2;
 const TICK_MS = 1500;
 
-let stopRequested = false;
+const stops = new StopFlags();
 
-export function stopGuildBoss(): void {
-  stopRequested = true;
+export function stopGuildBoss(port: number): void {
+  stops.request(port);
 }
 
 export async function isGuildBossOpen(host: string, port: number): Promise<boolean> {
@@ -53,7 +54,7 @@ export async function runGuildBoss(
   log: Log = () => {},
   timeoutMs = RUN_TIMEOUT_MS,
 ): Promise<{ ok: boolean; erro?: string }> {
-  stopRequested = false;
+  stops.clear(port);
   const p = await queryPlayer(host, port);
   if (!p.ok) {
     log("char nao esta em mundo; Guild Boss nao iniciado.");
@@ -77,7 +78,7 @@ export async function runGuildBoss(
   };
 
   while (Date.now() - t0 < timeoutMs) {
-    if (stopRequested) {
+    if (stops.has(port)) {
       log("Guild Boss parado pelo usuario.");
       if (wasInArena) await huntBackOn();
       return { ok: false, erro: "parado" };

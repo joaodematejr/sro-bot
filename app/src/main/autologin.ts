@@ -150,9 +150,11 @@ const SDK_FIRST_MS = 5000;
 const SDK_RETRY_MS = 60000;
 const SDK_MAX_TRIES = 3;
 
-let loginGen = 0;
-export function stopAutoLogin(): void {
-  loginGen++;
+// Parar o login e por conta (serial do emulador): o login de uma conta nao para
+// o da outra.
+const loginGen = new Map<string, number>();
+export function stopAutoLogin(serial: string): void {
+  loginGen.set(serial, (loginGen.get(serial) ?? 0) + 1);
 }
 
 export async function autoLogin(
@@ -163,6 +165,7 @@ export async function autoLogin(
   log: Log = () => {},
   timeoutMs = 240000,
   target: LoginProfile = {},
+  credFile = "", // credencial da conta (ver credentials.ts)
 ): Promise<{ ok: boolean; profile: LoginProfile }> {
   await execFileP(adbBin(), ["connect", serial], { timeout: 30000 }).catch(() => {});
   if (doLaunch) {
@@ -198,9 +201,9 @@ export async function autoLogin(
   let pkgProgress = "";
   let pkgLogAt = 0;
   let pkgSince = 0;
-  const gen = loginGen;
+  const gen = loginGen.get(serial) ?? 0;
   while (Date.now() < deadline) {
-    if (gen !== loginGen) {
+    if (gen !== (loginGen.get(serial) ?? 0)) {
       log("login parado.");
       return { ok: false, profile };
     }
@@ -267,12 +270,12 @@ export async function autoLogin(
       const now = Date.now();
       if (!accountWaitSince) accountWaitSince = now;
       deadline = now + timeoutMs;
-      if (hasCredentials() && sdkTries < SDK_MAX_TRIES && now - accountWaitSince >= SDK_FIRST_MS
+      if (hasCredentials(credFile) && sdkTries < SDK_MAX_TRIES && now - accountWaitSince >= SDK_FIRST_MS
         && now - sdkLastAt >= SDK_RETRY_MS) {
         sdkTries++;
         sdkLastAt = now;
         log(`a conta nao esta logada: entrando com o ID salvo (tentativa ${sdkTries}/${SDK_MAX_TRIES}).`);
-        const r = await sdkLogin(serial, log).catch((e) => {
+        const r = await sdkLogin(serial, log, credFile).catch((e) => {
           log("login da conta: falhou ao ler a tela (" + String(e).slice(0, 120) + ").");
           return "error" as const;
         });
@@ -285,8 +288,8 @@ export async function autoLogin(
         await sleep(3000);
         continue;
       }
-      if (!accountHinted && now - accountWaitSince >= ACCOUNT_LOGIN_HINT_MS && (!hasCredentials() || sdkTries >= SDK_MAX_TRIES)) {
-        log(hasCredentials()
+      if (!accountHinted && now - accountWaitSince >= ACCOUNT_LOGIN_HINT_MS && (!hasCredentials(credFile) || sdkTries >= SDK_MAX_TRIES)) {
+        log(hasCredentials(credFile)
           ? "a conta continua deslogada depois de 3 tentativas com o ID salvo: confira o ID e a senha (Ferramentas) ou faca o login na janela do emulador."
           : "a conta nao esta logada neste emulador: faca o login (Google, ID ou Convidado) na janela do emulador, ou salve o ID e a senha em Ferramentas. o bot continua sozinho depois.");
         accountHinted = true;

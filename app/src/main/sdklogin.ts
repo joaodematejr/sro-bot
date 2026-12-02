@@ -52,8 +52,8 @@ async function readScreen(serial: string) {
 // "filled" = mandou ID e senha; "error" = o SDK mostrou erro (texto no log);
 // "badcred" = o SDK disse que o ID ou a senha estao errados (nao tentar de novo);
 // "none" = tela de login nao apareceu; "nocred" = sem ID salvo ou senha que nao passa.
-export async function sdkLogin(serial: string, log: (m: string) => void): Promise<"filled" | "error" | "badcred" | "none" | "nocred"> {
-  const cred = loadCredentials();
+export async function sdkLogin(serial: string, log: (m: string) => void, credFile: string): Promise<"filled" | "error" | "badcred" | "none" | "nocred"> {
+  const cred = loadCredentials(credFile);
   const idArg = cred && inputTextArg(cred.id);
   const pwdArg = cred && inputTextArg(cred.pwd);
   if (!cred || !idArg || !pwdArg) {

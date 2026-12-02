@@ -2,6 +2,7 @@
 // os baus pelo engine (readContinentalSnapshot), decide UMA acao com o
 // ContinentalDriver e manda o comando, ate o ciclo fechar.
 
+import { StopFlags } from "../controller/accounts";
 import { AimTracker, atSpotHpStop, type ContinentalConfig, ContinentalDriver, inInstanceScene, readContinentalSnapshot } from "../controller/continental";
 import { hpPercent } from "../controller/train";
 import { queryPlayer, sendCommand } from "./engine";
@@ -13,13 +14,13 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // Teto de seguranca: 10 dados de ~3 s cada mais os baus cabem com folga.
 const RUN_TIMEOUT_MS = 20 * 60 * 1000;
 
-let stopRequested = false;
+const stops = new StopFlags();
 
 const CLOSE_BODY = "calls SuperRiskDlg SetVisible 2 0 1";
 
 // Pede pro ciclo em andamento parar na proxima volta (botao Parar bot).
-export function stopContinental(): void {
-  stopRequested = true;
+export function stopContinental(port: number): void {
+  stops.request(port);
 }
 
 // `restart` = travou e a config pede reiniciar o jogo (quem chama reabre).
@@ -30,7 +31,7 @@ export async function runContinental(
   log: Log = () => {},
   timeoutMs = RUN_TIMEOUT_MS,
 ): Promise<{ ok: boolean; erro?: string; restart?: boolean }> {
-  stopRequested = false;
+  stops.clear(port);
   const p = await queryPlayer(host, port);
   if (!p.ok) {
     log("char nao esta em mundo; nao iniciado.");
@@ -55,7 +56,7 @@ export async function runContinental(
   const t0 = Date.now();
   let lastWait = "";
   while (Date.now() - t0 < timeoutMs) {
-    if (stopRequested) {
+    if (stops.has(port)) {
       log("parado pelo usuario.");
       return { ok: false, erro: "parado" };
     }

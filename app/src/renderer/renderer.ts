@@ -39,9 +39,11 @@ function readActiveGame(): GameVersion {
 const ACTIVE_GAME = readActiveGame();
 // E por instancia do emulador (cada uma e uma conta): "activeInstance", gravado
 // por showSettings, que recarrega o painel quando a instancia muda.
+// Cada conta tem a propria tela na janela, carregada com ?instance=N: essa e a
+// conta desta tela. Sem o parametro, a gravada por showSettings.
 function readActiveInstance(): number {
   try {
-    const n = Number(localStorage.getItem("activeInstance") ?? "0");
+    const n = Number(new URLSearchParams(location.search).get("instance") ?? localStorage.getItem("activeInstance") ?? "0");
     return Number.isInteger(n) && n >= 0 ? n : 0;
   } catch {
     return 0;
@@ -214,7 +216,7 @@ declare global {
       vpnPing: (ip: string) => Promise<{ avgMs?: number; lossPct?: number }>;
       vpnHealth: () => Promise<void>;
       sessionsList: () => Promise<{ ok: boolean; erro?: string; rows: SessionRow[] }>;
-      sessionUsePanel: (index: number, botRunning: boolean) => Promise<{ ok: boolean; erro?: string; view?: SettingsView }>;
+      sessionUsePanel: (index: number) => Promise<{ ok: boolean; erro?: string }>;
       autoLogin: () => Promise<{ ok: boolean; log: string }>;
       stopLogin: () => Promise<void>;
       uiLog: (m: string) => void;
@@ -3698,19 +3700,17 @@ function showPanelInst(name: string, index: number): void {
   for (const id of ["btn-game", "btn-bot"]) $(id).title = `Age na instância do painel: ${name} (idx ${index}).`;
 }
 
+// Mostra a tela da outra conta. Esta conta segue rodando (bot, Treino,
+// atividades); a outra tem a propria tela, com as configs dela.
 async function usePanel(row: SessionRow): Promise<void> {
-  if (polling) return log(`pare o bot antes de trocar pra ${row.name}.`);
-  log(`trocando o painel pra ${row.name} (idx ${row.index}): carregando as configs dessa conta...`);
-  const r = await window.sro.sessionUsePanel(row.index, polling).catch((e) => ({ ok: false, erro: String(e), view: undefined }));
-  if (!r.ok || !r.view) return log(`troca do painel falhou: ${r.erro ?? "erro"}`);
-  // A instancia mudou: showSettings grava e recarrega o painel com as configs dela.
-  showSettings(r.view);
+  const r = await window.sro.sessionUsePanel(row.index).catch((e) => ({ ok: false, erro: String(e) }));
+  if (!r.ok) log(`troca de conta falhou: ${r.erro ?? "erro"}`);
 }
 
 function instanceCard(row: SessionRow): HTMLElement {
   const card = document.createElement("div");
   card.className = "panel p-3 cursor-pointer hover:border-gold/40";
-  card.title = polling ? "Pare o bot pra trocar de instância." : "Clique pra controlar esta instância (as configs são dela).";
+  card.title = "Clique pra ver esta conta. O bot desta continua rodando.";
   const top = document.createElement("div");
   top.className = "flex items-center justify-between gap-2";
   const name = document.createElement("span");

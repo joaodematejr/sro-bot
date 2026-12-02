@@ -5,6 +5,7 @@
 // mudou (ou caiu, no correio e no online): para e nao pede mais nada ate reabrir o app.
 // So chamadas de metodo: roda com o Treino cacando, sem pausar.
 
+import { PerAccount } from "../controller/accounts";
 import { gameDay } from "../controller/daily";
 import {
   DIAMOND_BODY, DONATE_INFO_BODY, FREEBIES_INFO_BODY, GUILD_SIGNIN_INFO_BODY, nextFreebieStep, readFreebiesSnapshot, RED_PACKET_LIST_BODY, SILK_BODY,
@@ -21,10 +22,14 @@ const MAX_STEPS = 20;
 // Paginas do correio (7 mensagens cada) olhadas por passada.
 const MAX_MAIL_PAGES = 5;
 
-// Dia do jogo em que o app ja marcou o attendance (trava contra o re-sign pago).
-let checkinDay = -1;
-// Saldo mudou depois de um pedido: nada mais ate reabrir o app.
-let halted = "";
+// Por conta (porta do engine): dia do jogo em que o app ja marcou o attendance
+// (trava contra o re-sign pago) e a trava de saldo que mudou depois de um pedido
+// (nada mais naquela conta ate reabrir o app).
+interface FreebiesAcct {
+  checkinDay: number;
+  halted: string;
+}
+const accts = new PerAccount<FreebiesAcct>(() => ({ checkinDay: -1, halted: "" }));
 
 type Query = (tag: string, body: string) => Promise<Record<string, unknown>>;
 
@@ -33,7 +38,7 @@ type Query = (tag: string, body: string) => Promise<Record<string, unknown>>;
 // aberta quando o bot mexeu). Abre a aba, confere que ela mostra o cartao certo,
 // chama o botao do bau, confirma pelo servidor e fecha o que abriu. Devolve o texto
 // pro resumo ("" sem cartao ativo).
-async function claimPayCards(q: Query, int: (body: string) => Promise<number | undefined>, log: Log): Promise<string> {
+async function claimPayCards(q: Query, int: (body: string) => Promise<number | undefined>, log: Log, st: FreebiesAcct): Promise<string> {
   await q("SKIL", PAY_CARDS_INFO_BODY);
   await sleep(SERVER_WAIT_MS);
   const { cards, tz } = await readPayCards(q);
@@ -72,8 +77,8 @@ async function claimPayCards(q: Query, int: (body: string) => Promise<number | u
   const silk = await int(SILK_BODY);
   // O premio pode trazer Silk; gastar (Silk menor) ou mexer no Diamond nunca.
   if (diamond !== diamond0 || silk === undefined || silk < silk0) {
-    halted = `Diamond/Silk mudaram no premio do ${name} (${diamond0}/${silk0} -> ${diamond}/${silk}); gratis do dia parado ate reabrir o app`;
-    log(halted);
+    st.halted = `Diamond/Silk mudaram no premio do ${name} (${diamond0}/${silk0} -> ${diamond}/${silk}); gratis do dia parado ate reabrir o app`;
+    log(st.halted);
     return note;
   }
   if (note) return note;
@@ -89,7 +94,8 @@ export async function runFreebies(
   log: Log = () => {},
   donate = false,
 ): Promise<{ ok: boolean; erro?: string; done?: number; reason?: string }> {
-  if (halted) return { ok: false, erro: halted };
+  const st = accts.get(port);
+  if (st.halted) return { ok: false, erro: st.halted };
   const p0 = await queryPlayer(host, port);
   if (!p0.ok) return { ok: false, erro: "char nao esta em mundo" };
   const q = (tag: string, body: string) => sendCommand(host, port, tag, body);
@@ -119,7 +125,7 @@ export async function runFreebies(
   };
   for (let i = 0; i < MAX_STEPS; i++) {
     const s = await readFreebiesSnapshot(q);
-    const step = nextFreebieStep(s, tried, checkinDay === gameDay(), donate);
+    const step = nextFreebieStep(s, tried, st.checkinDay === gameDay(), donate);
     if (step.kind === "done") {
       const mp = await readMailPages(q);
       if (mp.page < mp.pages - 1 && mailPagesSeen < MAX_MAIL_PAGES) {
@@ -129,14 +135,14 @@ export async function runFreebies(
         continue;
       }
       if (mailPagesSeen > 1) await mailBack();
-      const card = await claimPayCards(q, int, log);
-      if (halted) return { ok: false, erro: halted, done };
+      const card = await claimPayCards(q, int, log, st);
+      if (st.halted) return { ok: false, erro: st.halted, done };
       return { ok: true, done, reason: [step.reason, card].filter(Boolean).join("; ") };
     }
     if (step.kind === "fail") return { ok: false, erro: step.reason, done };
     log(step.name);
     tried.add(step.key);
-    if (step.key === "checkin") checkinDay = gameDay();
+    if (step.key === "checkin") st.checkinDay = gameDay();
     await q("SKIL", step.body);
     await sleep(SERVER_WAIT_MS);
     // Com a tela do correio fechada o ResMailOP nao atualiza a lista: pede de novo.
@@ -149,9 +155,9 @@ export async function runFreebies(
     const grew = step.gain === true && diamond !== undefined && silk !== undefined && s?.diamond !== undefined && s?.silk !== undefined
       && diamond >= s.diamond && silk >= s.silk;
     if (!same && !grew) {
-      halted = `Diamond/Silk mudaram depois de "${step.name}" (${s?.diamond}/${s?.silk} -> ${diamond}/${silk}); gratis do dia parado ate reabrir o app`;
-      log(halted);
-      return { ok: false, erro: halted, done };
+      st.halted = `Diamond/Silk mudaram depois de "${step.name}" (${s?.diamond}/${s?.silk} -> ${diamond}/${silk}); gratis do dia parado ate reabrir o app`;
+      log(st.halted);
+      return { ok: false, erro: st.halted, done };
     }
     done++;
   }

@@ -32,6 +32,8 @@ import {
   requestBody,
 } from "../controller/qigong";
 import { uidFromObjv } from "../controller/sell";
+import { PerAccount } from "../controller/accounts";
+import { accountOf } from "./accountfiles";
 import { queryPlayer, sendCommand } from "./engine";
 
 type Log = (msg: string) => void;
@@ -40,32 +42,44 @@ type Query = (tag: string, body: string) => Promise<Record<string, unknown>>;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const SERVER_WAIT_MS = 2500;
 
-let readObjv: (() => Promise<string>) | undefined;
-export function setQigongObjvReader(fn: () => Promise<string>): void {
-  readObjv = fn;
+// Leitor do arquivo que o engine grava no aparelho (OBJV), pelo serial da conta.
+let readGameFile: ((serial: string, name: string) => Promise<string>) | undefined;
+export function setQigongGameFileReader(fn: (serial: string, name: string) => Promise<string>): void {
+  readGameFile = fn;
 }
 
 // Pedidos a cada membro (nome): sem resposta ou recusado pelo estado dele (o
 // um membro deu "Unable to change another state"), so pede de novo depois de
 // QIGONG_ASK_AGAIN_MS, e no maximo QIGONG_MISSES_PER_DAY vezes sem aceite por dia.
-let asks = new Map<string, QigongAsk>();
-let asksFile = "";
-
-// Guarda os pedidos em userData/qigong-asks.json (qigong-asks-eu.json na Europa):
-// reabrir o app nao zera a conta do dia. Arquivo da versao do jogo em uso; trocar a versao recarrega os pedidos dela.
-export function setQigongFile(f: string): void {
-  asksFile = f;
-  try {
-    asks = asksFromJson(JSON.parse(fs.readFileSync(asksFile, "utf8")), Date.now());
-  } catch {
-    asks = new Map();
-  }
+// Por conta (porta do engine), guardados em userData/qigong-asks.json da conta
+// (com -eu na Europa e -i<N> nas outras instancias): reabrir o app nao zera a
+// conta do dia. Carrega no primeiro uso.
+interface QigongAcct {
+  asks: Map<string, QigongAsk>;
+  file: string;
+  hallIdleSince: number;
 }
 
-function saveAsks(): void {
-  if (!asksFile) return;
+const accts = new PerAccount<QigongAcct>(() => ({ asks: new Map(), file: "", hallIdleSince: 0 }));
+
+function acctOf(port: number): QigongAcct {
+  const a = accts.get(port);
+  const file = accountOf(port)?.file("qigong-asks.json") ?? "";
+  if (file && file !== a.file) {
+    a.file = file;
+    try {
+      a.asks = asksFromJson(JSON.parse(fs.readFileSync(file, "utf8")), Date.now());
+    } catch {
+      a.asks = new Map();
+    }
+  }
+  return a;
+}
+
+function saveAsks(a: QigongAcct): void {
+  if (!a.file) return;
   try {
-    fs.writeFileSync(asksFile, JSON.stringify(asksToJson(asks), null, 2));
+    fs.writeFileSync(a.file, JSON.stringify(asksToJson(a.asks), null, 2));
   } catch {
     /* sem disco: segue so na memoria */
   }
@@ -155,16 +169,16 @@ async function waitQigong(q: Query, startWaitMs: number, who: string, log: Log):
 
 // Rede de seguranca: char parado no Guild Hall (sem Qigong nem convite) sai depois
 // de QIGONG_HALL_IDLE_MS. Roda a cada poucos segundos: fora de la, uma leitura so.
-let hallIdleSince = 0;
 export async function runGuildHallCheck(host: string, port: number, log: Log = () => {}, now = Date.now()): Promise<{ ok: boolean; left?: boolean }> {
   const q: Query = (tag, body) => sendCommand(host, port, tag, body);
   const scene = (await q("GETP", "XScene get_SceneID")).int;
   const inHall = scene === GUILD_HALL_SCENE;
   const busy = inHall && ((await inheriting(q)) || (await q("GETP", "XGuildInheritConfirm m_CurrentInviteData get_lvl")).ok === true);
-  const step = hallIdleStep(inHall, busy, hallIdleSince, now);
-  hallIdleSince = step.idleSince;
+  const a = acctOf(port);
+  const step = hallIdleStep(inHall, busy, a.hallIdleSince, now);
+  a.hallIdleSince = step.idleSince;
   if (!step.leave) return { ok: true };
-  hallIdleSince = 0;
+  a.hallIdleSince = 0;
   log(`char parado no Guild Hall ha ${Math.round((now - step.idleSince) / 1000)} s sem Qigong.`);
   return { ok: true, left: await leaveGuildHall(q, log) };
 }
@@ -199,9 +213,12 @@ export async function runQigongAccept(host: string, port: number, log: Log = () 
 export async function runQigongRequest(host: string, port: number, log: Log = () => {}, now = Date.now()): Promise<{ ok: boolean; done: number; erro?: string }> {
   const p0 = await queryPlayer(host, port);
   if (!p0.ok) return { ok: false, done: 0, erro: "char nao esta em mundo" };
-  if (!readObjv) return { ok: false, done: 0, erro: "sem leitor do OBJV" };
+  const serial = accountOf(port)?.serial();
+  if (!readGameFile || !serial) return { ok: false, done: 0, erro: "sem leitor do OBJV" };
+  const readObjv = readGameFile;
   const q: Query = (tag, body) => sendCommand(host, port, tag, body);
-  const skip = qigongSkipNames(asks, now);
+  const acct = acctOf(port);
+  const skip = qigongSkipNames(acct.asks, now);
   let done = 0;
   for (let i = 0; i < QIGONG_MAX_REQUESTS; i++) {
     await q("SKIL", "calls XGuildMemberDocument ReqMemberList 0");
@@ -216,7 +233,7 @@ export async function runQigongRequest(host: string, port: number, log: Log = ()
     const unsafe = unsafeReason(await place(q));
     if (unsafe) return { ok: false, done, erro: unsafe };
     if ((await q("OBJV", memberObjvBody(m.index))).ok !== true) continue;
-    const uid = uidFromObjv(await readObjv());
+    const uid = uidFromObjv(await readObjv(serial, "sro_objv.txt"));
     // Lista mudou entre a leitura e o OBJV: confere o nome e os 32 bits de baixo
     // do uid (o GETP le so esses) antes de pedir.
     const low = (await q("GETP", `${memberObjvBody(m.index)} uid`)).int;
@@ -228,9 +245,9 @@ export async function runQigongRequest(host: string, port: number, log: Log = ()
     const at = Date.now();
     await q("SKIL", requestBody(uid));
     const accepted = await waitQigong(q, QIGONG_INVITE_WAIT_MS, who, log);
-    const a = qigongAsked(asks.get(m.name), at, !accepted);
-    asks.set(m.name, a);
-    saveAsks();
+    const a = qigongAsked(acct.asks.get(m.name), at, !accepted);
+    acct.asks.set(m.name, a);
+    saveAsks(acct);
     if (accepted) done++;
     else if (a.misses >= QIGONG_MISSES_PER_DAY) log(`${who} nao aceitou o Qigong (${a.misses}a vez hoje); so pede de novo depois da virada do dia.`);
     else log(`${who} nao aceitou o Qigong; pede de novo em ${Math.round(QIGONG_ASK_AGAIN_MS / 60000)} min.`);

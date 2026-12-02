@@ -1,6 +1,8 @@
 // Treino completo por metodo: prepara o auto-play do jogo (opcoes e pocoes),
 // liga a caca e vigia ate parar (botao) ou bater o limite de mortes.
 
+import { PerAccount } from "../controller/accounts";
+import { accountOf } from "./accountfiles";
 import {
   afterTrainAction,
   CLEAR_TARGET_BODY,
@@ -147,21 +149,29 @@ const LEVELING_EVERY_MS = 30 * 1000;
 const SUPPLY_EVERY_MS = 5 * 60 * 1000;
 const SUPPLY_FIRST_MS = 20000;
 
-let stopRequested = false;
-let pauseRequested: string | null = null;
-
-export function stopTrain(): void {
-  stopRequested = true;
+// Estado do Treino por conta (a porta do engine): cada conta na janela tem o
+// proprio treino, e parar ou pausar uma nao mexe na outra.
+interface TrainAcct {
+  stop: boolean;
+  // Pausa segura: o treino sai do combate, leva o char pra cidade salva e conclui
+  // (pra trocar de char sem deixar o principal no meio dos monstros). null cancela
+  // enquanto ele ainda nao saiu pra cidade.
+  pause: string | null;
+  // Mortes do Treino no dia, entre as rodadas (ver deathsAtStart).
+  deathCarry: DeathCarry | null;
+  // Time: membros da ultima leitura (so avisa quando muda) e times que recusaram.
+  lastMembers: number;
+  refusedTeams: Map<number, number>; // teamID -> ate quando fica de fora
 }
 
-// Pausa segura: o treino sai do combate, leva o char pra cidade salva e conclui
-// (pra trocar de char sem deixar o principal no meio dos monstros). null cancela
-// enquanto ele ainda nao saiu pra cidade.
-// Mortes do Treino no dia, entre as rodadas (ver deathsAtStart).
-let deathCarry: DeathCarry | null = null;
+const accts = new PerAccount<TrainAcct>(() => ({ stop: false, pause: null, deathCarry: null, lastMembers: -1, refusedTeams: new Map() }));
 
-export function pauseTrain(reason: string | null): void {
-  pauseRequested = reason;
+export function stopTrain(port: number): void {
+  accts.get(port).stop = true;
+}
+
+export function pauseTrain(port: number, reason: string | null): void {
+  accts.get(port).pause = reason;
 }
 
 type Query = (tag: string, body: string) => Promise<Record<string, unknown>>;
@@ -274,35 +284,31 @@ async function setupPotions(q: Query, current: Record<number, number | undefined
 
 // Sem time: pede a lista, escolhe um time aberto e entra. Com time: so avisa
 // quando o numero de membros muda.
-let lastMembers = -1;
-
-const refusedTeams = new Map<number, number>(); // teamID -> ate quando fica de fora
-
-async function ensureTeam(q: Query, level: number, cfg: TeamConfig, log: Log): Promise<void> {
+async function ensureTeam(q: Query, level: number, cfg: TeamConfig, log: Log, ta: TrainAcct): Promise<void> {
   const st = await readInTeam(q);
   if (st.inTeam && shouldLeaveTeam(st.members, cfg)) {
     log("sozinho no time (bonus 0%): saindo pra entrar num time com gente.");
     await q("SKIL", LEAVE_TEAM_BODY);
     await sleep(3000);
-    lastMembers = -1;
+    ta.lastMembers = -1;
     return;
   }
   if (st.inTeam) {
-    if (st.members !== undefined && st.members !== lastMembers)
+    if (st.members !== undefined && st.members !== ta.lastMembers)
       log(`no time: ${st.members} membro(s), bonus de ${teamBonusPct(st.members)}% de EXP e SP.`);
-    lastMembers = st.members ?? lastMembers;
+    ta.lastMembers = st.members ?? ta.lastMembers;
     return;
   }
-  lastMembers = -1;
+  ta.lastMembers = -1;
   await q("SKIL", TEAM_LIST_BODY);
   await sleep(3000);
   const teams = await readTeamList(q);
   const ln = await q("GETP", "ChannelDocument get_CurrentLineID");
   const now = Date.now();
-  for (const [id, until] of refusedTeams) if (until <= now) refusedTeams.delete(id);
-  const ranked = rankTeams(teams, level, typeof ln.int === "number" ? ln.int : undefined, cfg, new Set(refusedTeams.keys()));
+  for (const [id, until] of ta.refusedTeams) if (until <= now) ta.refusedTeams.delete(id);
+  const ranked = rankTeams(teams, level, typeof ln.int === "number" ? ln.int : undefined, cfg, new Set(ta.refusedTeams.keys()));
   if (!ranked.length) {
-    log(`nenhum time aberto pra entrar agora (${teams.length} com vaga e entrada automatica${refusedTeams.size ? `, ${refusedTeams.size} recusaram ha pouco` : ""}).`);
+    log(`nenhum time aberto pra entrar agora (${teams.length} com vaga e entrada automatica${ta.refusedTeams.size ? `, ${ta.refusedTeams.size} recusaram ha pouco` : ""}).`);
     return;
   }
   for (const t of ranked.slice(0, TEAM_TRIES)) {
@@ -312,10 +318,10 @@ async function ensureTeam(q: Query, level: number, cfg: TeamConfig, log: Log): P
     const after = await readInTeam(q);
     if (after.inTeam) {
       log(`entrou no time: ${after.members ?? "?"} membro(s).`);
-      lastMembers = after.members ?? -1;
+      ta.lastMembers = after.members ?? -1;
       return;
     }
-    refusedTeams.set(t.teamID, Date.now() + TEAM_REFUSED_MS);
+    ta.refusedTeams.set(t.teamID, Date.now() + TEAM_REFUSED_MS);
     log(`o time ${t.teamID} nao aceitou; fica de fora por ${TEAM_REFUSED_MS / 60000} min.`);
   }
   log("nao entrou em nenhum time agora; tento de novo depois.");
@@ -435,8 +441,9 @@ export async function runTrain(
   cfg: TrainConfig,
   log: Log = () => {},
 ): Promise<{ ok: boolean; erro?: string; deaths?: number; reason?: string }> {
-  stopRequested = false;
-  pauseRequested = null;
+  const acct = accts.get(port);
+  acct.stop = false;
+  acct.pause = null;
   const p0 = await queryPlayer(host, port);
   if (!p0.ok) {
     log("char nao esta em mundo; nao iniciado.");
@@ -469,8 +476,8 @@ export async function runTrain(
     prog = newTrainProgress(Date.now(), true);
     log("o char ja estava morto ao comecar o Treino (outra atividade): essa morte nao conta pro limite.");
   }
-  prog.deaths = deathsAtStart(deathCarry, gameDay(), cfg.freshDeaths === true);
-  deathCarry = { day: gameDay(), deaths: prog.deaths };
+  prog.deaths = deathsAtStart(acct.deathCarry, gameDay(), cfg.freshDeaths === true);
+  acct.deathCarry = { day: gameDay(), deaths: prog.deaths };
   if (prog.deaths > 0) log(`mortes do Treino hoje: ${prog.deaths}${cfg.deathLimit > 0 ? `/${cfg.deathLimit}` : ""} (somam depois dos eventos; zera ligando o Treino na mao).`);
   prog.spotIdx = nearestSpotIdx(s0, spots);
   // Comecou num ponto de reserva: conta o tempo pra voltar pro ponto 1.
@@ -525,7 +532,7 @@ export async function runTrain(
   let filterGate = false;
   let loopDone = false;
   const filterLoop = filterCfg
-    ? runMonsterFilter(q, filterCfg, log, () => filterGate, () => !stopRequested && !loopDone)
+    ? runMonsterFilter(q, filterCfg, log, () => filterGate, () => !acct.stop && !loopDone)
     : Promise.resolve();
   // Skills e maestrias: confere na partida e a cada nivel novo (so faz algo se o
   // nivel do char passou das maestrias usadas).
@@ -539,7 +546,7 @@ export async function runTrain(
   // Pausa (outra atividade vai rodar) seguindo o lider: para de seguir e deixa a
   // caca ligada aqui, como no Treino sem time. O Follow levaria o char embora.
   const releaseFollow = async () => {
-    if (!wasFollowing || pauseRequested === null) return;
+    if (!wasFollowing || acct.pause === null) return;
     await q("SKIL", FOLLOW_TOGGLE_BODY);
     await sleep(1500);
     await q("SKIL", RESET_BORN_BODY);
@@ -547,11 +554,11 @@ export async function runTrain(
     wasFollowing = false;
     log("pausa: parou de seguir o lider; caca ligada aqui.");
   };
-  while (!stopRequested) {
+  while (!acct.stop) {
     const now = Date.now();
     const s = await readTrainSnapshot(q);
     // Porta do filtro de monstros: cacando de fato (o passo do loop ainda pode fechar).
-    const huntingNow = () => !!s?.inWorld && !s.dead && !prog.goingToSpot && !prog.stopReason && pauseRequested === null;
+    const huntingNow = () => !!s?.inWorld && !s.dead && !prog.goingToSpot && !prog.stopReason && acct.pause === null;
     const party = partyCfg && s?.inWorld && !s.dead ? await readParty(q, partyCfg).catch(() => undefined) : undefined;
     if (party && s) {
       const followingNow = !!partyCfg?.follow && party.inTeam && !party.leader && party.following === true;
@@ -569,7 +576,7 @@ export async function runTrain(
         prog = { ...prog, goingToSpot: false, farSince: null };
       }
       wasFollowing = followingNow;
-      if (!prog.stopReason && pauseRequested === null) {
+      if (!prog.stopReason && acct.pause === null) {
         const ps = nextPartyStep(party, partyCfg!, partyMem, now);
         if (ps.kind !== "none") {
           partyMem = afterPartyStep(partyMem, ps, now);
@@ -617,19 +624,19 @@ export async function runTrain(
       // volta do char antes de desligar a caca (leaveBlock).
       const sd = spot ? spotDistance(s, spot) : undefined;
       const far = !!spot && !prog.goingToSpot && (sd === undefined || sd > (spot.range || SPOT_LEAVE_M));
-      const leaving = (!prog.stopReason && (pauseRequested !== null || stopReason(s, cfg, prog) !== null)) || prog.lowHpAtSpot !== null || far
+      const leaving = (!prog.stopReason && (acct.pause !== null || stopReason(s, cfg, prog) !== null)) || prog.lowHpAtSpot !== null || far
         || x10LeaveDue(cfg, prog) || primaryBackDue(cfg, prog, now) || dodgePlan({ ...s, ...extra }, cfg, prog, now) !== null;
       extra.enemiesClose = leaving && !s.inCombat && s.pos && !inSafeTown(s, cfg) ? await readEnemiesNear(q, s.pos[0], s.pos[2], LEAVE_SAFE_RADIUS_M) : undefined;
     }
     if (cfg.team?.join && !cfg.team.lead && s?.inWorld && !s.dead && now >= nextTeam) {
       nextTeam = now + TEAM_EVERY_MS;
-      await ensureTeam(q, s.level, cfg.team, log);
+      await ensureTeam(q, s.level, cfg.team, log, acct);
     }
     if (s?.inWorld && !s.dead && now >= nextSupply) {
       nextSupply = now + SUPPLY_EVERY_MS;
       // Aviso so quando duas checagens seguidas concordam (uma leitura ruim nao avisa).
       let sup = await readSupply(q);
-      if (cfg.sellJunk && shouldSell(sup.emptySlots) && (await sellJunk(q, log).catch(() => 0)) > 0) sup = await readSupply(q);
+      if (cfg.sellJunk && shouldSell(sup.emptySlots) && (await sellJunk(q, log, port).catch(() => 0)) > 0) sup = await readSupply(q);
       const read = supplyWarning(sup) ?? "";
       const w = read === pendingSupply ? read : lastSupply;
       pendingSupply = read;
@@ -645,7 +652,7 @@ export async function runTrain(
     if ((cfg.booster || cfg.buffDamage || cfg.buffVip || cfg.lure) && s?.inWorld && !s.dead && !prog.goingToSpot && !prog.stopReason && !prog.pauseReason
       && atSpot(s, spot) && now >= nextBooster) {
       nextBooster = now + BOOSTER_EVERY_MS;
-      await maybeUseBuffs(q, { exp: cfg.booster, dano: cfg.buffDamage, vip: cfg.buffVip, lure: cfg.lure }, log).catch(() => undefined);
+      await maybeUseBuffs(q, { exp: cfg.booster, dano: cfg.buffDamage, vip: cfg.buffVip, lure: cfg.lure }, log, accountOf(port)?.file("booster.json") ?? "").catch(() => undefined);
     }
     // Berserk: o botao so aparece com a barra cheia; usa so em combate no ponto.
     if (cfg.berserk !== false && now >= nextBerserk && shouldBerserk(s, prog.goingToSpot)) {
@@ -686,7 +693,7 @@ export async function runTrain(
     // Morto com o pergaminho ligado: le a mochila e a perda de EXP desta morte.
     if (s?.dead && cfg.reviveScroll) Object.assign(s, await readReviveState(q));
     if (s) prog = trackTrain(prog, s, now, cfg);
-    if (!prog.stopReason && prog.pauseReason !== pauseRequested) prog = { ...prog, pauseReason: pauseRequested };
+    if (!prog.stopReason && prog.pauseReason !== acct.pause) prog = { ...prog, pauseReason: acct.pause };
     // A area so vale no ponto: viajando, ela lia os monstros da cidade de saida.
     if (s?.inWorld && !s.dead && !prog.goingToSpot && now >= nextAreaCheck) {
       nextAreaCheck = now + AREA_EVERY_MS;
@@ -699,7 +706,7 @@ export async function runTrain(
     }
     if (prog.deaths > lastDeaths) {
       lastDeaths = prog.deaths;
-      deathCarry = { day: gameDay(), deaths: prog.deaths };
+      acct.deathCarry = { day: gameDay(), deaths: prog.deaths };
       log(`morreu (${prog.deaths}${cfg.deathLimit > 0 ? `/${cfg.deathLimit}` : ""}).`);
     }
     // Parado sem alvo: anda ate o monstro mais perto e religa a caca (andar
@@ -709,7 +716,7 @@ export async function runTrain(
       lastCombatAt = now;
       if (s.hp !== undefined && s.maxHp) combatMinHp = Math.min(combatMinHp, (100 * s.hp) / s.maxHp);
     }
-    if (pauseRequested === null && combatStuck(s, prog, now, combatSince, combatMinHp, lastUnstickAt)) {
+    if (acct.pause === null && combatStuck(s, prog, now, combatSince, combatMinHp, lastUnstickAt)) {
       lastUnstickAt = now;
       filterGate = false;
       log(`em combate ha ${Math.round((now - combatSince) / 1000)} s sem matar e sem tomar dano${await targetInfo(q, s?.pos)}: largando o alvo e religando a caca`);
@@ -719,7 +726,7 @@ export async function runTrain(
       prog = { ...prog, lastGainAt: Date.now() };
       filterGate = huntingNow();
     }
-    if (pauseRequested === null && shouldSeek(s, prog, now, lastSeekAt, lastCombatAt) && s?.pos && s.scene !== undefined) {
+    if (acct.pause === null && shouldSeek(s, prog, now, lastSeekAt, lastCombatAt) && s?.pos && s.scene !== undefined) {
       lastSeekAt = now;
       const t = pickSeekTarget(s.pos, await readEnemyPositions(q), spot);
       if (t) {
