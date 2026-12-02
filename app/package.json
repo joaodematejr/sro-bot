@@ -23,8 +23,8 @@
   },
   "devDependencies": {
     "@tailwindcss/cli": "4.3.5",
-    "@types/node": "24.19.2",
-    "electron": "45.4.1",
+    "@types/node": "24.19.4",
+    "electron": "45.5.0",
     "electron-builder": "26.18.0",
     "esbuild": "0.28.2",
     "tailwindcss": "4.3.5",
