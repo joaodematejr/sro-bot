@@ -1,6 +1,8 @@
 // Venda do lixo (ver controller/sell): acha os itens da lista na mochila, marca em
 // lotes e vende; confere pelo numero de itens e pelo gold.
 
+import { PerAccount } from "../controller/accounts";
+import { accountOf } from "./accountfiles";
 import {
   BAG_CLOSE,
   BAG_VISIBLE,
@@ -36,17 +38,18 @@ type Query = (tag: string, body: string) => Promise<Record<string, unknown>>;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const num = (r: Record<string, unknown>) => (r.ok === true && typeof r.int === "number" ? r.int : undefined);
 
-// Le o arquivo do OBJV gravado pelo engine (o main passa o leitor com o serial atual).
-let readObjv: (() => Promise<string>) | undefined;
-export function setObjvReader(fn: () => Promise<string>): void {
-  readObjv = fn;
+// Le o arquivo do OBJV gravado pelo engine no aparelho da conta (pelo serial).
+let readGameFile: ((serial: string, name: string) => Promise<string>) | undefined;
+export function setSellGameFileReader(fn: (serial: string, name: string) => Promise<string>): void {
+  readGameFile = fn;
 }
 
 // Copias que o servidor recusou (uid): ficam de fora ate reabrir o app. Em
 // 2026-11-07 a recusa foi por copia, nao por tipo (Claw of Life vendeu 2 de 2, uma
 // Necklace of Battle vendeu a tarde e outra copia foi recusada a noite); suspeita:
 // as copias que o DoSelectItemNumber em lote mexeu ficaram presas no servidor.
-const refusedUids = new Set<string>();
+// Por conta (porta do engine): o uid e da conta.
+const refusedByAccount = new PerAccount(() => new Set<string>());
 
 // Descricao traduzida por item (cache: nao muda).
 const descCache = new Map<number, string>();
@@ -78,7 +81,10 @@ async function bagIDs(q: Query): Promise<BagEntry[]> {
 // e conferido na hora (dump OBJV): se ja nao tem o item esperado, rele a mochila.
 // O pedido so sai com a lista de venda contendo exatamente aquele item. Venda conta
 // se o total daquele item caiu; 3 recusas seguidas param.
-export async function sellJunk(q: Query, log: (m: string) => void): Promise<number> {
+export async function sellJunk(q: Query, log: (m: string) => void, port: number): Promise<number> {
+  const refusedUids = refusedByAccount.get(port);
+  const serial = accountOf(port)?.serial();
+  const readObjv = readGameFile && serial ? () => readGameFile!(serial, "sro_objv.txt") : undefined;
   const gold = async () => num(await q("GETP", "XBagDocument GetItemCount:1,0")) ?? 0;
   const count = async () => num(await q("GETP", "XBagDocument ItemBag Items get_Count")) ?? 0;
   const goldBefore = await gold();

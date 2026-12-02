@@ -1,6 +1,7 @@
 // Loop de execucao da Sekhmet War (World Boss). Mapeado 100% por metodos de engine,
 // sem cliques em coordenadas.
 
+import { StopFlags } from "../controller/accounts";
 import {
   afterSekhmetStep,
   BATTLE_INFO_BODY,
@@ -25,10 +26,10 @@ const BATTLE_INFO_MS = 10_000;
 // falha da cena nao encerra).
 const LEFT_ARENA_READS = 2;
 
-let stopRequested = false;
+const stops = new StopFlags();
 
-export function stopSekhmet(): void {
-  stopRequested = true;
+export function stopSekhmet(port: number): void {
+  stops.request(port);
 }
 
 export async function isSekhmetOpen(host: string, port: number): Promise<boolean> {
@@ -46,7 +47,7 @@ export async function runSekhmet(
   log: Log = () => {},
   timeoutMs = RUN_TIMEOUT_MS,
 ): Promise<{ ok: boolean; erro?: string }> {
-  stopRequested = false;
+  stops.clear(port);
   const p = await queryPlayer(host, port);
   if (!p.ok) {
     log("char nao esta em mundo; Sekhmet War nao iniciada.");
@@ -67,7 +68,7 @@ export async function runSekhmet(
   };
 
   while (Date.now() - t0 < timeoutMs) {
-    if (stopRequested) {
+    if (stops.has(port)) {
       log("Sekhmet War parada pelo usuario.");
       if (wasInArena) await huntBackOn();
       return { ok: false, erro: "parado" };

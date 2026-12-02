@@ -91,8 +91,10 @@ async function adb(serial: string, args: string[]): Promise<string> {
 // Senao tenta `adb root` e, por ultimo, cai pro `su -c` por comando. Antes a
 // gente embrulhava TODO comando em `su -c '...'`, o que subia um su a cada
 // chamada (lento e podia repetir o prompt de root). Agora detecta so uma vez.
-let suMode: "direct" | "su" | null = null;
-let rootProbe: Promise<void> | null = null;
+// Por serial: cada conta da janela e um emulador, com o adbd como root ou nao.
+const suModes = new Map<string, "direct" | "su">();
+const rootProbes = new Map<string, Promise<void>>();
+const suMode = (serial: string) => suModes.get(serial) ?? null;
 
 async function isShellRoot(serial: string): Promise<boolean> {
   try {
@@ -104,7 +106,7 @@ async function isShellRoot(serial: string): Promise<boolean> {
 
 async function probeRoot(serial: string): Promise<void> {
   if (await isShellRoot(serial)) {
-    suMode = "direct";
+    suModes.set(serial, "direct");
     return;
   }
   try {
@@ -114,23 +116,27 @@ async function probeRoot(serial: string): Promise<void> {
   } catch {
     /* adbd pode recusar rodar como root; segue pro su */
   }
-  suMode = (await isShellRoot(serial)) ? "direct" : "su";
+  suModes.set(serial, (await isShellRoot(serial)) ? "direct" : "su");
 }
 
 // Garante que o modo de root foi detectado (idempotente, uma probe so mesmo com
 // varias chamadas concorrentes graças ao latch de promise).
 async function ensureRoot(serial: string): Promise<void> {
-  if (suMode) return;
-  if (!rootProbe) rootProbe = probeRoot(serial);
-  await rootProbe;
+  if (suMode(serial)) return;
+  let probe = rootProbes.get(serial);
+  if (!probe) {
+    probe = probeRoot(serial);
+    rootProbes.set(serial, probe);
+  }
+  await probe;
 }
 
 // Detecta de novo no comeco de cada operacao: o emulador reiniciado volta com o
 // adbd como shell, e o "direct" guardado da sessao anterior fazia o cp pro
 // /data/local/tmp falhar com Permission denied (primeira abertura a frio).
-function resetRoot(): void {
-  suMode = null;
-  rootProbe = null;
+function resetRoot(serial: string): void {
+  suModes.delete(serial);
+  rootProbes.delete(serial);
 }
 
 // Programa de linha de comando do emulador configurado (ldconsole ou MuMuManager).
@@ -207,7 +213,7 @@ export async function gameState(serial: string): Promise<GameState> {
 // Checagem do ambiente pra tela de configuracao: LDPlayer, adb, emulador
 // online, root e jogo instalado. Nao muda nada no aparelho.
 export async function checkEnvironment(serial: string, instance: number): Promise<CheckResult[]> {
-  resetRoot();
+  resetRoot(serial);
   const out: CheckResult[] = [];
   const e = emulator();
   const label = e.emulator === "mumu" ? "MuMu" : "LDPlayer";
@@ -244,7 +250,7 @@ export async function checkEnvironment(serial: string, instance: number): Promis
   if (!online) return out;
   try {
     const id = await sue(serial, "id -u");
-    out.push({ name: "root", ok: id.trim() === "0", detail: id.trim() === "0" ? `ok (${suMode})` : `sem root (ligue o root nas configuracoes do ${label})` });
+    out.push({ name: "root", ok: id.trim() === "0", detail: id.trim() === "0" ? `ok (${suMode(serial)})` : `sem root (ligue o root nas configuracoes do ${label})` });
   } catch {
     out.push({ name: "root", ok: false, detail: `sem root (ligue o root nas configuracoes do ${label})` });
   }
@@ -353,7 +359,7 @@ export async function ensureEmulator(serial: string, log: Logger = () => {}, ins
 // probeRoot): shell ja root roda direto; senao embrulha em `su -c '<cmd>'`.
 async function sue(serial: string, cmd: string): Promise<string> {
   await ensureRoot(serial);
-  if (suMode === "direct") {
+  if (suMode(serial) === "direct") {
     try {
       return await adb(serial, ["shell", cmd]);
     } catch (err) {
@@ -361,9 +367,9 @@ async function sue(serial: string, cmd: string): Promise<string> {
       // reinicia como shell; a deteccao pode cair nessa janela. Sem root agora:
       // detecta de novo e repete o comando.
       if (!/Permission denied|Operation not permitted/i.test(String(err)) || (await isShellRoot(serial))) throw err;
-      resetRoot();
+      resetRoot(serial);
       await ensureRoot(serial);
-      if (suMode === "direct") return adb(serial, ["shell", cmd]);
+      if (suMode(serial) === "direct") return adb(serial, ["shell", cmd]);
     }
   }
   return adb(serial, ["shell", `su -c '${cmd}'`]);
@@ -445,9 +451,9 @@ async function rebuildLegacyBase(serial: string, dir: string, log: Logger): Prom
 // Injeta o engine. Guarda o que estava (se ainda nao for o nosso loader), monta
 // o libcore se o jogo estiver limpo, empurra engine e loader e sobe o jogo.
 export async function injectEngine(serial: string, log: Logger = () => {}): Promise<void> {
-  resetRoot();
+  resetRoot(serial);
   const dir = await libDir(serial);
-  log(`lib dir: ${dir} (root: ${suMode === "direct" ? "adb" : "su"})`);
+  log(`lib dir: ${dir} (root: ${suMode(serial) === "direct" ? "adb" : "su"})`);
   const ourMd5 = localMd5(LOADER_SO);
   const mainMd5 = await md5(serial, `${dir}/libmain.so`);
   const coreExists = await exists(serial, `${dir}/libcore.so`);
@@ -487,7 +493,7 @@ export async function readGameFile(serial: string, name: string): Promise<string
 }
 
 export async function restoreGame(serial: string, log: Logger = () => {}): Promise<void> {
-  resetRoot();
+  resetRoot(serial);
   const dir = await libDir(serial);
   log(`lib dir: ${dir}`);
   const ourMd5 = localMd5(LOADER_SO);

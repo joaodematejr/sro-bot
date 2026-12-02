@@ -122,22 +122,19 @@ export function hpPct(p: SessionPlayer | null): number | undefined {
   return Math.max(0, Math.min(100, Math.round((p.hp / p.maxHp) * 100)));
 }
 
-// Trocar qual instancia o painel controla (botoes do topo, configuracao e abas).
-// Recusa com o bot ou o Treino rodando: as atividades seguem o serial e a porta
-// do painel, e trocar no meio mandaria comandos pro char errado.
+// Trocar a conta que aparece na janela. Cada conta tem a propria tela e o
+// proprio bot, entao trocar nao para nada: so recusa indice invalido, a conta que
+// ja esta na tela e o MuMu (a lista de instancias e do LDPlayer).
 export interface PanelSwitchState {
-  current: number; // instancia do painel agora
+  current: number; // conta da tela que pediu
   target: number;
   ldplayer: boolean; // emulador da configuracao e o LDPlayer
-  botRunning: boolean; // "Iniciar bot" ligado no renderer
-  trainRunning: boolean; // Treino rodando no main
 }
 
 export function panelSwitchCheck(s: PanelSwitchState): string | null {
   if (!Number.isInteger(s.target) || s.target < 0 || s.target > 99) return "instancia invalida";
-  if (s.target === s.current) return "essa instancia ja e a do painel";
-  if (!s.ldplayer) return "trocar a instancia do painel por aqui precisa do LDPlayer (no MuMu use a configuracao)";
-  if (s.botRunning || s.trainRunning) return "pare o bot antes de trocar a instancia do painel";
+  if (s.target === s.current) return "essa conta ja esta na tela";
+  if (!s.ldplayer) return "a lista de instancias precisa do LDPlayer";
   return null;
 }
 

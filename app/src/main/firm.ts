@@ -1,6 +1,7 @@
 // Firm por metodo: le o estado (readFirmSnapshot), decide UMA acao e manda, ate
 // concluir, falhar ou o Parar.
 
+import { StopFlags } from "../controller/accounts";
 import {
   afterFirmAction,
   type FirmConfig,
@@ -18,10 +19,10 @@ const POLL_MS = 3000;
 const SAME_ACTION_COOLDOWN_MS = 4000;
 const RUN_TIMEOUT_MS = 15 * 60 * 1000;
 
-let stopRequested = false;
+const stops = new StopFlags();
 
-export function stopFirm(): void {
-  stopRequested = true;
+export function stopFirm(port: number): void {
+  stops.request(port);
 }
 
 export async function runFirm(
@@ -30,7 +31,7 @@ export async function runFirm(
   cfg: FirmConfig,
   log: Log = () => {},
 ): Promise<{ ok: boolean; erro?: string; submitted?: number }> {
-  stopRequested = false;
+  stops.clear(port);
   const p0 = await queryPlayer(host, port);
   if (!p0.ok) {
     log("char nao esta em mundo; nao iniciado.");
@@ -46,7 +47,7 @@ export async function runFirm(
   let lastAt = 0;
   let lastWait = "";
   const t0 = Date.now();
-  while (!stopRequested && Date.now() - t0 < RUN_TIMEOUT_MS) {
+  while (!stops.has(port) && Date.now() - t0 < RUN_TIMEOUT_MS) {
     const now = Date.now();
     const s = await readFirmSnapshot(q, cfg);
     prog = trackFirm(prog, s, now);
@@ -79,7 +80,7 @@ export async function runFirm(
     }
     await sleep(POLL_MS);
   }
-  if (stopRequested) {
+  if (stops.has(port)) {
     log("parado.");
     return { ok: false, erro: "parado", submitted: prog.submitted.length };
   }

@@ -123,7 +123,7 @@ contextBridge.exposeInMainWorld("sro", {
   diagExport: (local: Record<string, string>, log: string) => ipcRenderer.invoke("diag:export", local, log),
   // Lista de instancias da barra lateral (uma por instancia do LDPlayer).
   sessionsList: () => ipcRenderer.invoke("sessions:list"),
-  sessionUsePanel: (index: number, botRunning: boolean) => ipcRenderer.invoke("sessions:usepanel", index, botRunning),
+  sessionUsePanel: (index: number) => ipcRenderer.invoke("sessions:usepanel", index),
   autoLogin: () => ipcRenderer.invoke("engine:autologin"),
   stopLogin: () => ipcRenderer.invoke("engine:loginstop"),
   uiLog: (m: string) => ipcRenderer.send("ui:log", m),

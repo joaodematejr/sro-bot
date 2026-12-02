@@ -83,19 +83,14 @@ test("hpPct arredonda e limita; sem maxHp fica indefinido", () => {
   assert.strictEqual(hpPct(null), undefined);
 });
 
-const SWITCH = { current: 0, target: 1, ldplayer: true, botRunning: false, trainRunning: false };
+const SWITCH = { current: 0, target: 1, ldplayer: true };
 
-test("panelSwitchCheck libera a troca com tudo parado", () => {
+test("panelSwitchCheck libera a troca de conta, sem precisar parar o bot", () => {
   assert.strictEqual(panelSwitchCheck(SWITCH), null);
 });
 
-test("panelSwitchCheck recusa com o bot ou o Treino rodando", () => {
-  assert.match(panelSwitchCheck({ ...SWITCH, botRunning: true }) ?? "", /pare o bot/);
-  assert.match(panelSwitchCheck({ ...SWITCH, trainRunning: true }) ?? "", /pare o bot/);
-});
-
-test("panelSwitchCheck recusa a mesma instancia, indice invalido e MuMu", () => {
-  assert.match(panelSwitchCheck({ ...SWITCH, target: 0 }) ?? "", /ja e a do painel/);
+test("panelSwitchCheck recusa a mesma conta, indice invalido e MuMu", () => {
+  assert.match(panelSwitchCheck({ ...SWITCH, target: 0 }) ?? "", /ja esta na tela/);
   assert.match(panelSwitchCheck({ ...SWITCH, target: -1 }) ?? "", /invalida/);
   assert.match(panelSwitchCheck({ ...SWITCH, target: 1.5 }) ?? "", /invalida/);
   assert.match(panelSwitchCheck({ ...SWITCH, ldplayer: false }) ?? "", /LDPlayer/);

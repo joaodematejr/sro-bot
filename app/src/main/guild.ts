@@ -1,6 +1,7 @@
 // Guild utilities por metodo: pede o estado ao servidor, decide UMA acao com o
 // nextGuildStep e manda, ate concluir (cada acao uma vez por passada).
 
+import { StopFlags } from "../controller/accounts";
 import {
   GUILD_CONTRIBUTION, GUILD_STORE_LIST_BODY, GUILD_STORE_WEEKLY, type GuildConfig, guildStoreBuyBody, nextGuildStep, nextStoreBuy,
   readGuildSnapshot, readStoreGoods, requestGuildInfo, storeWeeklyText,
@@ -61,10 +62,10 @@ const SERVER_WAIT_MS = 2500;
 const MAX_STEPS = 12;
 const GUILD_INFO_WAIT_MS = 20000;
 
-let stopRequested = false;
+const stops = new StopFlags();
 
-export function stopGuild(): void {
-  stopRequested = true;
+export function stopGuild(port: number): void {
+  stops.request(port);
 }
 
 export async function runGuild(
@@ -73,7 +74,7 @@ export async function runGuild(
   cfg: GuildConfig,
   log: Log = () => {},
 ): Promise<{ ok: boolean; erro?: string; done?: number }> {
-  stopRequested = false;
+  stops.clear(port);
   const p0 = await queryPlayer(host, port);
   if (!p0.ok) {
     log("char nao esta em mundo; nao iniciado.");
@@ -83,7 +84,7 @@ export async function runGuild(
   const tried = new Set<string>();
   const t0 = Date.now();
   for (let i = 0; i < MAX_STEPS; i++) {
-    if (stopRequested) {
+    if (stops.has(port)) {
       log("parado.");
       return { ok: false, erro: "parado", done: tried.size };
     }

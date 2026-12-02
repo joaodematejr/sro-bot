@@ -8,34 +8,28 @@ import path from "node:path";
 
 import { safeStorage } from "electron";
 
-let file = "";
-
-// Arquivo da versao do jogo em uso (a conta da Europa nao e a do Global).
-export function setCredentialsFile(f: string): void {
-  file = f;
-}
-
-const credFile = () => file;
-
-export function hasCredentials(): boolean {
-  return fs.existsSync(credFile());
+// O arquivo e da conta (versao do jogo e instancia do emulador): quem chama
+// passa o da conta que esta usando, entao cada conta da janela tem o seu.
+export function hasCredentials(file: string): boolean {
+  return !!file && fs.existsSync(file);
 }
 
 // id vazio apaga.
-export function saveCredentials(id: string, pwd: string): void {
+export function saveCredentials(file: string, id: string, pwd: string): void {
+  if (!file) throw new Error("conta sem arquivo de credencial");
   if (!id.trim()) {
-    fs.rmSync(credFile(), { force: true });
+    fs.rmSync(file, { force: true });
     return;
   }
   if (!pwd) throw new Error("falta a senha");
   if (!safeStorage.isEncryptionAvailable()) throw new Error("o Windows nao liberou a criptografia pra guardar a senha");
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(credFile(), safeStorage.encryptString(JSON.stringify({ id: id.trim(), pwd })));
+  fs.writeFileSync(file, safeStorage.encryptString(JSON.stringify({ id: id.trim(), pwd })));
 }
 
-export function loadCredentials(): { id: string; pwd: string } | undefined {
+export function loadCredentials(file: string): { id: string; pwd: string } | undefined {
   try {
-    const c = JSON.parse(safeStorage.decryptString(fs.readFileSync(credFile())));
+    const c = JSON.parse(safeStorage.decryptString(fs.readFileSync(file)));
     return typeof c.id === "string" && typeof c.pwd === "string" && c.id && c.pwd ? c : undefined;
   } catch {
     return undefined;

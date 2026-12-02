@@ -1,5 +1,7 @@
 // Le o retrato do personagem pra IA (ver controller/build), com cache.
 
+import { PerAccount } from "../controller/accounts";
+import { accountOf } from "./accountfiles";
 import {
   attrRows,
   basicAttrNames,
@@ -24,9 +26,10 @@ const num = (r: Record<string, unknown>) => (r.ok === true && typeof r.int === "
 const str = (r: Record<string, unknown>) => (r.ok === true && typeof r.str === "string" ? r.str : undefined);
 const LEARNED = "XEntityMgr GetAll get_Item:0 get_Attributes SkillLevelInfo get_LearnedSkills";
 
-let readAttrFile: (() => Promise<string>) | undefined;
-export function setAttrReader(fn: () => Promise<string>): void {
-  readAttrFile = fn;
+// Le o arquivo que o engine grava no aparelho da conta (ATTR), pelo serial.
+let readGameFile: ((serial: string, name: string) => Promise<string>) | undefined;
+export function setBuildGameFileReader(fn: (serial: string, name: string) => Promise<string>): void {
+  readGameFile = fn;
 }
 
 async function localize(q: Query, key: string): Promise<string> {
@@ -103,14 +106,15 @@ async function attrNames(q: Query): Promise<Record<number, string>> {
   return attrEnum ?? {};
 }
 
-let cache: Build | undefined;
-let cachedAt = 0;
-let cachedLevel: number | undefined;
+// Ultimo build lido por conta (porta do engine).
+const caches = new PerAccount<{ build?: Build; at: number; level?: number }>(() => ({ at: 0 }));
 
-export async function readBuild(q: Query, level: number | undefined): Promise<Build | undefined> {
-  if (cache && !buildStale(cachedAt, cachedLevel, level, Date.now())) return cache;
+export async function readBuild(q: Query, level: number | undefined, port: number): Promise<Build | undefined> {
+  const c0 = caches.get(port);
+  if (c0.build && !buildStale(c0.at, c0.level, level, Date.now())) return c0.build;
   let attrs: Record<string, number> = {};
-  if (readAttrFile && (await q("ATTR", "")).ok === true) attrs = parseAttrDump(await readAttrFile().catch(() => ""));
+  const serial = accountOf(port)?.serial();
+  if (readGameFile && serial && (await q("ATTR", "")).ok === true) attrs = parseAttrDump(await readGameFile(serial, "sro_attrvals.txt").catch(() => ""));
   const names = await attrNames(q);
   const equip: EquipPiece[] = [];
   for (let s = 0; s < EQUIP_SLOTS.length; s++) {
@@ -133,8 +137,7 @@ export async function readBuild(q: Query, level: number | undefined): Promise<Bu
   }
   const masteries: Record<string, number> = {};
   for (const m of await readMasteries(q)) if (m.level > 0) masteries[MASTERY_NAMES[m.group] ?? `grupo ${m.group}`] = m.level;
-  cache = { tipo: buildType(attrs), attrs, equip, masteries, skills: await readSkills(q) };
-  cachedAt = Date.now();
-  cachedLevel = level;
-  return cache;
+  const build: Build = { tipo: buildType(attrs), attrs, equip, masteries, skills: await readSkills(q) };
+  caches.set(port, { build, at: Date.now(), level });
+  return build;
 }
