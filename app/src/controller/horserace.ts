@@ -163,6 +163,12 @@ export async function horseRaceOpenNow(q: EngineQuery, now = Date.now()): Promis
   const joined = num(await q("GETP", `${INFO} dayjoincount`)) ?? 0;
   const max = num(await q("GETP", `${INFO} Row DayCountMax`)) ?? 1;
   if (max > 0 && joined >= max) return false;
+  // Abaixo do nivel minimo nunca abre pra este char: senao o portao seguraria a
+  // fila e o Treino pararia a cada minuto durante a janela da corrida.
+  const player = (await q("CONN", "")).player as Record<string, unknown> | undefined;
+  const level = typeof player?.level === "number" ? player.level : 0;
+  const min = num(await q("GETP", `${INFO} roleLevel`)) ?? RACE_MIN_LEVEL_DEFAULT;
+  if (level > 0 && level < min) return false;
   return (await q("GETP", `XActivityDocument IsMulActivityOpening:${SYS_RACE}`)).bool === true;
 }
 
