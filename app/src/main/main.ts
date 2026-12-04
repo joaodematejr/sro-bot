@@ -43,6 +43,8 @@ import type { GuildBossConfig } from "../controller/guildboss";
 import { isGuildBossOpen, isInGuildBossArena, runGuildBoss, stopGuildBoss } from "./guildboss";
 import type { SekhmetConfig } from "../controller/sekhmet";
 import { isInSekhmetArena, isSekhmetOpen, runSekhmet, stopSekhmet } from "./sekhmet";
+import type { HorseRaceConfig } from "../controller/horserace";
+import { isHorseRaceOpen, isInHorseRace, runHorseRace, stopHorseRace } from "./horserace";
 import type { CardAlbumConfig } from "../controller/cardalbum";
 import { getLastAlbumSnapshot, previewCardAlbum, runCardAlbum, setCardAlbumDir, stopCardAlbum } from "./cardalbum";
 import { runActChests } from "./actchest";
@@ -690,6 +692,21 @@ ipcMain.handle("engine:sekhmetarena", async (e) => isInSekhmetArena("127.0.0.1",
 ipcMain.handle("engine:sekhmetstop", async (e) => {
   const a = acct(e);
   stopSekhmet(a.port);
+});
+
+// Horse Racing: sai do Guild Hall e da party, entra na corrida e sai no fim.
+ipcMain.handle("engine:horserace", async (e, cfg: HorseRaceConfig) => {
+  const a = acct(e);
+  const push = (m: string) => send(a, "sro:log", "[horse] " + m);
+  return runHorseRace("127.0.0.1", a.port, cfg, push);
+});
+
+ipcMain.handle("engine:horseraceopen", async (e) => isHorseRaceOpen("127.0.0.1", acct(e).port));
+
+ipcMain.handle("engine:horseracein", async (e) => isInHorseRace("127.0.0.1", acct(e).port));
+
+ipcMain.handle("engine:horseracestop", async (e) => {
+  stopHorseRace(acct(e).port);
 });
 
 ipcMain.handle("engine:continentalstop", async (e) => {
