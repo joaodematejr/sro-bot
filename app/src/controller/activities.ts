@@ -166,8 +166,8 @@ export class ContinentalExplorationGoal extends Goal {
 }
 
 // Monta o goal de uma atividade pelo nome do accounts.json. Retorna null para
-// atividade ainda nao implementada (daily e os eventos: Qin Tomb War, Qigong,
-// Horse Racing).
+// atividade que nao roda como goal daqui (daily e os eventos: Qin Tomb War, Qigong,
+// Horse Racing; o Horse Racing roda no main, ver main/horserace.ts).
 export function buildActivity(
   name: string,
   combat: Combat,

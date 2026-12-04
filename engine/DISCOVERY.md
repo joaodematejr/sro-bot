@@ -1021,3 +1021,23 @@ injetado (nenhum arquivo do jogo foi decifrado).
 - Sem prova: login de verdade (sem conta da Europa e servidor fechado),
   telas depois do SDK (servidor, char), estado em mundo, metodos e campos alem
   dos nomes de classe, e os IPs dos servidores pra VPN.
+
+## Horse Racing (2026-12-04)
+
+Mapeado ao vivo, só leitura (FIND, ENUM, OBJV, GETP), com a corrida fechada.
+
+- Sistema `XSys_MulActivity_Race` 553 (`ENUM XSysDefine`). Aberto:
+  `XActivityDocument IsMulActivityOpening:553`, mesmo cache da Sekhmet.
+- `GetMulActivityInfoBySystem:553` é um `MulActivityInfo`: `roleLevel` 0x14 (25),
+  `state` 0x18 (`MulActivityState`: Lock 0, Grey 1, WillOpen 2, PreOpen 3, Open 4,
+  Prepare 5), `startTime`/`endTime` 0x30/0x34 (0 fora do dia), `dayjoincount` 0x38,
+  `Row` 0x50. Na `Row`: `OpenWeek` "1|3|5", `DayCountMax` 1, `PrepareTime` 10.
+- Cena: `XGlobalConfig GetInt:"HorseSceneID"` = 51. `SceneType`: SCENE_HORSE 34,
+  SCENE_HORSE_RACE 35 (e SCENE_WEEKEND4V4_HORSERACING 52, outro modo).
+- `XRaceDocument` (`get_Doc`): campo `RaceHandler` (0x40, `RaceBattleHandler`), nulo
+  fora da corrida. Métodos: `ReqRaceAllInfo`, `RefreshRank`, `RefreshTime`,
+  `RaceComplete(HorseFinal)`, `UseDoodad`. Nenhum "entrar": a entrada é a
+  `RaceEntranceView.SendEnterScene` (botão) e o app usa `XScene ReqEnterScene(51, 0)`.
+- Sem prova: a entrada, o `RaceHandler` durante a corrida e o fim; conferir na
+  próxima abertura (seg, qua, sex).
+

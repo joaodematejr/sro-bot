@@ -192,6 +192,10 @@ declare global {
       stopSekhmet: () => Promise<void>;
       sekhmetOpen: () => Promise<boolean>;
       sekhmetInArena: () => Promise<boolean>;
+      runHorseRace: (cfg: { autoPlay?: boolean }) => Promise<{ ok: boolean; erro?: string }>;
+      stopHorseRace: () => Promise<void>;
+      horseRaceOpen: () => Promise<boolean>;
+      horseRaceInScene: () => Promise<boolean>;
       previewCardAlbum: (cfg: CardAlbumUiConfig) => Promise<{
         ok: boolean;
         erro?: string;
@@ -1106,6 +1110,35 @@ async function runSekhmetActivityInner(): Promise<boolean> {
   return r.ok;
 }
 
+// ---- Horse Racing ----
+
+function setHrStatus(text: string, cls: string): void {
+  const el = $("hr-status");
+  if (el) {
+    el.textContent = text;
+    el.className = "pill " + cls;
+  }
+}
+
+async function runHorseRaceActivityInner(): Promise<boolean> {
+  log("atividade Horse Racing ativa: rodando...");
+  setHrStatus("rodando", "bg-ink-600 text-warn");
+  const r = await window.sro.runHorseRace({ autoPlay: true });
+  if (r.ok) {
+    setHrStatus("concluido", "bg-ink-600 text-ok");
+    log("Horse Racing concluido.");
+  } else if (r.erro === "fechado") {
+    setHrStatus("aguardando abertura", "bg-ink-600 text-muted");
+  } else if (r.erro === "parado") {
+    setHrStatus("parado", "bg-ink-600 text-muted");
+    log("Horse Racing parado.");
+  } else {
+    setHrStatus("falhou", "bg-ink-600 text-danger");
+    log("Horse Racing falhou: " + (r.erro ?? "erro"));
+  }
+  return r.ok;
+}
+
 // ---- Album de Cards ----
 
 interface CardSurplusUi {
@@ -1302,6 +1335,7 @@ async function checkTimedEventsInner(): Promise<void> {
   let open = "";
   if (isChecked("act-guildboss") && (await window.sro.guildBossOpen().catch(() => false))) open = "Guild Boss";
   else if (isChecked("act-sekhmet") && activitiesDone()["act-sekhmet"] !== gameDay() && (await window.sro.sekhmetOpen().catch(() => false))) open = "Sekhmet War";
+  else if (isChecked("act-horserace") && activitiesDone()["act-horserace"] !== gameDay() && (await window.sro.horseRaceOpen().catch(() => false))) open = "Horse Racing";
   const was = eventGate.name;
   eventGate = nextEventGate(eventGate, open, Date.now());
   const held = eventOpen();
@@ -1340,7 +1374,7 @@ async function runScheduled(): Promise<void> {
 }
 
 async function maybeRunGuildBoss(): Promise<void> {
-  if (!polling || !isChecked("act-guildboss") || gbBusy || swBusy || activitiesRunning || contBusy || watchdogBusy || loggingIn || outOfWorldSince !== 0) return;
+  if (!polling || !isChecked("act-guildboss") || gbBusy || swBusy || hrBusy || activitiesRunning || contBusy || watchdogBusy || loggingIn || outOfWorldSince !== 0) return;
   if (Date.now() - gbLastRunAt < GB_CHECK_MS) return;
   gbLastRunAt = Date.now();
   gbBusy = true;
@@ -1390,7 +1424,7 @@ async function resumeTrainAfterSekhmet(): Promise<void> {
 // Uma vez por dia do jogo: o evento fica aberto 30 min e, saindo antes do fim, o
 // bot entraria de novo.
 async function maybeRunSekhmet(): Promise<void> {
-  if (!polling || !isChecked("act-sekhmet") || swBusy || gbBusy || activitiesRunning || contBusy || watchdogBusy || loggingIn || outOfWorldSince !== 0) return;
+  if (!polling || !isChecked("act-sekhmet") || swBusy || gbBusy || hrBusy || activitiesRunning || contBusy || watchdogBusy || loggingIn || outOfWorldSince !== 0) return;
   if (Date.now() - swLastRunAt < GB_CHECK_MS) return;
   swLastRunAt = Date.now();
   swBusy = true;
@@ -1418,6 +1452,54 @@ async function maybeRunSekhmet(): Promise<void> {
     await resumeTrainAfterSekhmet();
   } finally {
     swBusy = false;
+  }
+}
+
+let hrBusy = false;
+let hrLastRunAt = 0;
+let hrWarnedTrain = false;
+// O Horse Racing parou o Treino e ainda falta religar.
+let hrResumeTrain = false;
+
+async function resumeTrainAfterHorseRace(): Promise<void> {
+  if (!hrResumeTrain) return;
+  if (await window.sro.horseRaceInScene().catch(() => false)) {
+    log("Horse Racing: o char ainda esta na cena da corrida; o Treino volta depois que ele sair.");
+    return;
+  }
+  hrResumeTrain = false;
+  if (polling && isChecked("act-train")) resumeTrainLater("do Horse Racing");
+}
+
+// Uma vez por dia do jogo (seg, qua e sex; DayCountMax 1).
+async function maybeRunHorseRace(): Promise<void> {
+  if (!polling || !isChecked("act-horserace") || hrBusy || swBusy || gbBusy || activitiesRunning || contBusy || watchdogBusy || loggingIn || outOfWorldSince !== 0) return;
+  if (Date.now() - hrLastRunAt < GB_CHECK_MS) return;
+  hrLastRunAt = Date.now();
+  hrBusy = true;
+  try {
+    await resumeTrainAfterHorseRace();
+    if (activitiesDone()["act-horserace"] === gameDay()) return;
+    if (!(await window.sro.horseRaceOpen().catch(() => false))) {
+      setHrStatus("aguardando abertura", "bg-ink-600 text-muted");
+      hrWarnedTrain = false;
+      return;
+    }
+    if (trainRunning) {
+      if (!(await stopTrainLoop())) {
+        if (!hrWarnedTrain) log("Horse Racing aberto, mas o loop do Treino nao parou a tempo; tento de novo em seguida.");
+        hrWarnedTrain = true;
+        return;
+      }
+      hrResumeTrain = true;
+    }
+    log("Horse Racing aberto: entrando.");
+    const ok = await runHorseRaceActivity();
+    if (ok) markDone("act-horserace");
+    else hrLastRunAt = Date.now() + 60 * 1000 - GB_CHECK_MS;
+    await resumeTrainAfterHorseRace();
+  } finally {
+    hrBusy = false;
   }
 }
 
@@ -1578,7 +1660,7 @@ let qigongNextAt = 0;
 // Com o Guild Boss rodando o Qigong nao entra: ele leva o char pro Guild Hall, e de
 // la o jogo nao deixa entrar na arena.
 // A missao principal tambem leva o char pelo mapa: mesmo bloqueio.
-const qigongBlocked = () => dailyBusy || contBusy || gbBusy || swBusy || mqBusy;
+const qigongBlocked = () => dailyBusy || contBusy || gbBusy || swBusy || hrBusy || mqBusy;
 
 // Aceitar: o convite se recusa sozinho em 15 s, entao confere a cada 4 s. Na mesma
 // batida, a rede de seguranca do Guild Hall (char parado la depois de um Qigong).
@@ -2600,6 +2682,7 @@ async function onActivityToggle(id: string): Promise<void> {
     unmarkDone(id);
     if (id === "act-guildboss") await window.sro.stopGuildBoss();
     if (id === "act-sekhmet") await window.sro.stopSekhmet();
+    if (id === "act-horserace") await window.sro.stopHorseRace();
     if (id === "act-tower") await window.sro.stopTower();
     if (id === "act-cont") await window.sro.stopContinental();
     if (id === "act-mainquest") await window.sro.stopMainQuest();
@@ -2652,7 +2735,7 @@ async function onActivityToggle(id: string): Promise<void> {
     // Firm, por exemplo), nao roda junto. Treino que nao para a tempo: nao roda (como
     // nas diarias), senao os dois disputariam a caca.
     if (!(await waitInWorld())) return;
-    if (activitiesRunning || contBusy || gbBusy || swBusy) {
+    if (activitiesRunning || contBusy || gbBusy || swBusy || hrBusy) {
       log("Missao principal: outra atividade rodando agora, entao nao entra junto; ela roda na fila do Iniciar bot ou ao marcar \"Ativa\" de novo depois.");
       return;
     }
@@ -2904,6 +2987,7 @@ const runMainQuestActivity = (): Promise<boolean> => measureExp("Missao principa
 const runGuildActivity = (): Promise<boolean> => measureExp("Guild utilities", runGuildActivityInner);
 const runGuildBossActivity = (): Promise<boolean> => measureExp("Guild Boss", runGuildBossActivityInner);
 const runSekhmetActivity = (): Promise<boolean> => measureExp("Sekhmet War", runSekhmetActivityInner);
+const runHorseRaceActivity = (): Promise<boolean> => measureExp("Horse Racing", runHorseRaceActivityInner);
 const runCardAlbumActivity = (): Promise<boolean> => measureExp("Album de Cards", runCardAlbumActivityInner);
 const runTowerActivity = (): Promise<boolean> => measureExp("Demon Locking Tower", runTowerActivityInner);
 const runContinentalActivity = (): Promise<boolean> => measureExp("Continental Exploration", runContinentalActivityInner);
@@ -3542,6 +3626,7 @@ function wire(): void {
   wireActivityFlag("act-guild", "act-guild");
   wireActivityFlag("act-guildboss", "act-guildboss");
   wireActivityFlag("act-sekhmet", "act-sekhmet");
+  wireActivityFlag("act-horserace", "act-horserace");
   loadSekhmetConfig();
   $("sw-buffs").addEventListener("change", saveSekhmetConfig);
   wireActivityFlag("act-actchest", "act-actchest");
@@ -3593,6 +3678,7 @@ function wire(): void {
   // quando a janela dos envelopes da guilda segura o Gratis do dia na fila.
   window.setInterval(() => void maybeRunGuildBoss().catch((e) => log(`Guild Boss: checagem falhou: ${String(e)}`)), GB_CHECK_MS);
   window.setInterval(() => void maybeRunSekhmet().catch((e) => log(`Sekhmet War: checagem falhou: ${String(e)}`)), GB_CHECK_MS);
+  window.setInterval(() => void maybeRunHorseRace().catch((e) => log(`Horse Racing: checagem falhou: ${String(e)}`)), GB_CHECK_MS);
   window.setInterval(() => void checkTimedEvents().catch(() => undefined), GB_CHECK_MS);
   // Mochila: confere a cada 2 min com o bot rodando e o char em mundo.
   window.setInterval(() => {
@@ -4131,6 +4217,7 @@ function worldBusyName(): string | undefined {
   if (trainRunning) return "Treino";
   if (gbBusy) return "Guild Boss";
   if (swBusy) return "Sekhmet War";
+  if (hrBusy) return "Horse Racing";
   if (mqBusy) return "Missao principal";
   if (dailyBusy) return "Diaria (Tower, Guild ou Firm)";
   if (contBusy) return "Continental";
