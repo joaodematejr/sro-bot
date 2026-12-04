@@ -72,8 +72,14 @@ export async function runHorseRace(
       outsideReads = 0;
     } else if (s && wasInScene && s.inWorld && s.sceneId >= 0) {
       if (++outsideReads >= LEFT_SCENE_READS) {
-        log("Horse Racing: saiu da cena; fim da corrida.");
-        return { ok: true };
+        // So conta feito se a corrida foi vista ou o jogo ja contou a participacao;
+        // saiu antes da largada: falha, e o renderer tenta de novo em 1 min.
+        if (mem.sawRace || s.joinedToday) {
+          log("Horse Racing: saiu da cena; fim da corrida.");
+          return { ok: true };
+        }
+        log("Horse Racing: saiu da cena sem corrida; tento de novo em seguida.");
+        return { ok: false, erro: "saiu da cena sem corrida" };
       }
       await sleep(TICK_MS);
       continue;
