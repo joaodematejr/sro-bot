@@ -128,6 +128,7 @@ contextBridge.exposeInMainWorld("sro", {
   // Lista de instancias da barra lateral (uma por instancia do LDPlayer).
   sessionsList: () => ipcRenderer.invoke("sessions:list"),
   sessionUsePanel: (index: number) => ipcRenderer.invoke("sessions:usepanel", index),
+  sessionWindow: (index: number, show: boolean) => ipcRenderer.invoke("sessions:window", index, show),
   autoLogin: () => ipcRenderer.invoke("engine:autologin"),
   stopLogin: () => ipcRenderer.invoke("engine:loginstop"),
   uiLog: (m: string) => ipcRenderer.send("ui:log", m),

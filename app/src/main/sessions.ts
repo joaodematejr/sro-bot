@@ -3,7 +3,11 @@
 // conta tem a propria tela na janela e o proprio bot; a da configuracao abre
 // primeiro e fala pela 27105, as outras por 27110 + indice.
 
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+
 import {
+  emuWindowScript,
   parseLdList2,
   playerFromEngine,
   type SessionRow,
@@ -24,6 +28,8 @@ export interface SessionList {
   erro?: string;
   rows: SessionRow[];
 }
+
+const execFileP = promisify(execFile);
 
 // Consulta curta: com 4 instancias a lista inteira tem que voltar rapido.
 const QUERY_MS = 1500;
@@ -56,5 +62,24 @@ export class SessionManager {
       }),
     );
     return { ok: true, rows };
+  }
+
+  // Oculta ou mostra a janela do LDPlayer da instancia. So mexe na janela: o
+  // emulador, o jogo e o bot seguem rodando.
+  async setWindow(index: number, show: boolean): Promise<{ ok: boolean; erro?: string }> {
+    const out = await ldList2();
+    if (out === null) return { ok: false, erro: "ocultar/mostrar precisa do LDPlayer com o ldconsole achado" };
+    const inst = parseLdList2(out).find((i) => i.index === index);
+    if (!inst) return { ok: false, erro: `instancia ${index} nao esta no LDPlayer` };
+    if (!inst.hwnd) return { ok: false, erro: `${inst.name} esta fechado: sem janela pra ${show ? "mostrar" : "ocultar"}` };
+    try {
+      await execFileP("powershell", ["-NoProfile", "-NonInteractive", "-Command", emuWindowScript(inst.hwnd, show)], {
+        timeout: 15000,
+        windowsHide: true,
+      });
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, erro: String(e) };
+    }
   }
 }

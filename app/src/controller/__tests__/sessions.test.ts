@@ -7,6 +7,7 @@ import {
   ldSerial,
   MAIN_HOST_PORT,
   panelSwitchCheck,
+  emuWindowScript,
   parseLdList2,
   playerFromEngine,
   sessionPort,
@@ -16,12 +17,12 @@ import {
 } from "../sessions";
 
 // Saida do ldconsole list2 com duas instancias, uma aberta (android 1, pid 4321).
-const LIST2 = "0,LDPlayer,0,0,1,4321,5678,960,540,240\r\n1,Farm 2,0,0,0,-1,-1,960,540,240\r\n";
+const LIST2 = "0,LDPlayer,131234,131300,1,4321,5678,960,540,240\r\n1,Farm 2,0,0,0,-1,-1,960,540,240\r\n";
 
 test("parseLdList2 le indice, nome, Android ligado e pid", () => {
   assert.deepStrictEqual(parseLdList2(LIST2), [
-    { index: 0, name: "LDPlayer", started: true, pid: 4321 },
-    { index: 1, name: "Farm 2", started: false, pid: null },
+    { index: 0, name: "LDPlayer", started: true, pid: 4321, hwnd: 131234 },
+    { index: 1, name: "Farm 2", started: false, pid: null, hwnd: null },
   ]);
 });
 
@@ -112,4 +113,18 @@ test("sidebarSlots mantem o card do painel sem linha marcada ou com a lista vazi
   const slots = sidebarSlots([row(0), row(1)]);
   assert.deepStrictEqual(slots.map((s) => (s === "panel" ? "panel" : s.index)), ["panel", 0, 1]);
   assert.deepStrictEqual(sidebarSlots([]), ["panel"]);
+});
+
+test("emuWindowScript: ocultar usa SW_HIDE; mostrar usa SW_SHOW, restaura e traz pra frente", () => {
+  const hide = emuWindowScript(131234, false);
+  assert.match(hide, /ShowWindow\(\(\[IntPtr\]131234\), 0\)/);
+  assert.doesNotMatch(hide, /SetForegroundWindow\(\(/);
+  const show = emuWindowScript(131234, true);
+  assert.match(show, /ShowWindow\(\(\[IntPtr\]131234\), 5\)/);
+  assert.match(show, /ShowWindow\(\(\[IntPtr\]131234\), 9\)/);
+  assert.match(show, /SetForegroundWindow\(\(\[IntPtr\]131234\)\)/);
+});
+
+test("emuWindowScript recusa hwnd invalido", () => {
+  for (const h of [0, -1, 1.5, NaN]) assert.throws(() => emuWindowScript(h, true));
 });
