@@ -984,6 +984,9 @@ const sessions = new SessionManager({
 
 ipcMain.handle("sessions:list", async (e) => sessions.list(acct(e).instance));
 
+// Oculta ou mostra a janela do emulador de uma instancia (o bot segue rodando).
+ipcMain.handle("sessions:window", async (_e, index: number, show: boolean) => sessions.setWindow(index, show === true));
+
 // Mostra a tela de outra conta na janela. A conta que sai segue rodando (bot,
 // Treino, atividades): trocar nao para nada e nao mexe na configuracao.
 ipcMain.handle("sessions:usepanel", async (e, index: number) => {

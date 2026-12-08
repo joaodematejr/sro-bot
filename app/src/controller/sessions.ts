@@ -13,6 +13,7 @@ export interface LdInstance {
   name: string;
   started: boolean;
   pid: number | null;
+  hwnd: number | null; // janela de cima do emulador (coluna top); null com ele fechado
 }
 
 export function parseLdList2(stdout: string): LdInstance[] {
@@ -25,14 +26,32 @@ export function parseLdList2(stdout: string): LdInstance[] {
     if (seen.has(index)) continue;
     seen.add(index);
     const pid = (cols[5] ?? "").trim();
+    const top = (cols[2] ?? "").trim();
     out.push({
       index,
       name: cols[1].trim() || `LDPlayer-${index}`,
       started: cols[4].trim() === "1",
       pid: /^\d+$/.test(pid) && pid !== "0" ? parseInt(pid, 10) : null,
+      hwnd: /^\d+$/.test(top) && top !== "0" ? parseInt(top, 10) : null,
     });
   }
   return out.sort((a, b) => a.index - b.index);
+}
+
+// Script do PowerShell que oculta (SW_HIDE) ou mostra a janela do emulador. Ao
+// mostrar: SW_SHOW, restaura se estava minimizada e traz pra frente. Ocultar so
+// some com a janela (sai da barra de tarefas); o emulador e o bot seguem rodando.
+export function emuWindowScript(hwnd: number, show: boolean): string {
+  if (!Number.isSafeInteger(hwnd) || hwnd <= 0) throw new Error(`hwnd invalido: ${hwnd}`);
+  const sig =
+    '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c); ' +
+    '[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h); ' +
+    '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);';
+  const h = `([IntPtr]${hwnd})`;
+  const act = show
+    ? `[void][E.W]::ShowWindow(${h}, 5); if ([E.W]::IsIconic(${h})) { [void][E.W]::ShowWindow(${h}, 9) }; [void][E.W]::SetForegroundWindow(${h})`
+    : `[void][E.W]::ShowWindow(${h}, 0)`;
+  return `Add-Type -Name W -Namespace E -MemberDefinition '${sig}'; ${act}`;
 }
 
 // A instancia do painel principal fala pela porta de sempre: iniciar a linha dela

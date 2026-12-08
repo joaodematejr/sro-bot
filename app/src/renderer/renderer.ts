@@ -221,6 +221,7 @@ declare global {
       vpnHealth: () => Promise<void>;
       sessionsList: () => Promise<{ ok: boolean; erro?: string; rows: SessionRow[] }>;
       sessionUsePanel: (index: number) => Promise<{ ok: boolean; erro?: string }>;
+      sessionWindow: (index: number, show: boolean) => Promise<{ ok: boolean; erro?: string }>;
       autoLogin: () => Promise<{ ok: boolean; log: string }>;
       stopLogin: () => Promise<void>;
       uiLog: (m: string) => void;
@@ -3793,6 +3794,35 @@ async function usePanel(row: SessionRow): Promise<void> {
   if (!r.ok) log(`troca de conta falhou: ${r.erro ?? "erro"}`);
 }
 
+// Oculta ou mostra a janela do LDPlayer da instancia. So a janela: o emulador,
+// o jogo e o bot seguem rodando.
+async function emuWindow(index: number, name: string, show: boolean): Promise<void> {
+  const r = await window.sro.sessionWindow(index, show).catch((e) => ({ ok: false, erro: String(e) }));
+  log(r.ok ? `${name}: emulador ${show ? "mostrado" : "oculto"}.` : `${show ? "mostrar" : "ocultar"} emulador falhou: ${r.erro ?? "erro"}`);
+}
+
+// Botoes Ocultar/Mostrar de um card. O clique nao chega no card (que troca a conta).
+function windowButtons(index: number, name: string): HTMLElement {
+  const box = document.createElement("div");
+  box.className = "flex gap-1 mt-2";
+  for (const [label, show, tip] of [
+    ["Ocultar", false, "Esconde a janela do emulador. O bot continua rodando."],
+    ["Mostrar", true, "Mostra a janela do emulador e traz pra frente."],
+  ] as const) {
+    const b = document.createElement("button");
+    b.className = "btn !px-2 !py-0.5 !text-xs";
+    b.textContent = label;
+    b.title = tip;
+    b.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      b.disabled = true;
+      void emuWindow(index, name, show).finally(() => (b.disabled = false));
+    });
+    box.append(b);
+  }
+  return box;
+}
+
 function instanceCard(row: SessionRow): HTMLElement {
   const card = document.createElement("div");
   card.className = "panel p-3 cursor-pointer hover:border-gold/40";
@@ -3810,7 +3840,7 @@ function instanceCard(row: SessionRow): HTMLElement {
   info.className = "text-xs text-muted mt-1 truncate";
   const p = row.player;
   info.textContent = `idx ${row.index}${p?.ok && p.name ? ` · ${p.name}${p.level !== undefined ? ` Lv ${p.level}` : ""}` : ""}`;
-  card.append(top, info);
+  card.append(top, info, windowButtons(row.index, row.name));
   card.addEventListener("click", () => void usePanel(row));
   return card;
 }
@@ -3823,6 +3853,13 @@ function drawSidebar(rows: SessionRow[]): void {
   const panel = (instPanelCard ??= $("inst-panel"));
   const main = rows.find((r) => r.main);
   if (main) showPanelInst(main.name, main.index);
+  // Botoes do card do painel: refeitos so quando a instancia dele muda.
+  const win = $("inst-panel-win");
+  const key = main ? `${main.index}|${main.name}` : "";
+  if (win.dataset.key !== key) {
+    win.dataset.key = key;
+    win.replaceChildren(...(main ? [windowButtons(main.index, main.name)] : []));
+  }
   // Em ordem de indice, com o card do painel no lugar dele (ou no topo, se a
   // instancia da configuracao nao estiver no LDPlayer).
   $("inst-list").replaceChildren(...sidebarSlots(rows).map((s) => (s === "panel" ? panel : instanceCard(s))));
