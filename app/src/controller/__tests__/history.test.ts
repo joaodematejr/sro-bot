@@ -54,6 +54,7 @@ test("eventos do log", () => {
   assert.equal(eventFromLog("[treino] EXP parado ha 6 min: desligar e religar a caca")?.kind, "preso");
   assert.equal(eventFromLog("[treino] EXP parado ha 10 min no ponto mesmo religando a caca: indo pro ponto 2")?.kind, "preso");
   assert.equal(eventFromLog("[treino] mochila com 1 espaco(s) livre(s): o AutoBuy nao consegue repor. Libere a mochila.")?.kind, "suprimentos");
+  assert.equal(eventFromLog("[treino] sem remedio de efeito nocivo (veneno, queimadura) no espaco do auto-play: o jogo nao cura sem ele.")?.kind, "suprimentos");
   assert.equal(eventFromLog("[treino] pergaminho de dano ativado: 20% damage increase/absorption scroll (sobram 23).")?.kind, "buff");
   assert.equal(eventFromLog("[treino] VIP STR/INT: VIP Strength and Intellect Increase Scroll nao foi usado (o jogo recusou); tento de novo em 10 min.")?.kind, "buff");
   assert.equal(eventFromLog("[treino] andando ate o ponto 1"), undefined);
