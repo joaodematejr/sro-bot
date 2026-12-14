@@ -14,6 +14,7 @@ import {
   lootStep,
   type LootStats,
   newLoot,
+  saleWindow,
   readLoot,
   SaleLedger,
 } from "../loot";
@@ -172,4 +173,19 @@ test("venda do bot: o gold sobe a cada venda, e so a partir de uma leitura boa; 
   l.credit(200_000);
   l.credit(201_000);
   assert.equal(l.gold, 4_500);
+});
+
+test("corrida: venda que termina durante a leitura pausa a rodada e nao vira gold gasto", () => {
+  // Gold lido antes da venda creditar (1000), ledger lido depois ja com +300, venda acabada.
+  const win = saleWindow({ sold: 0, selling: false }, { sold: 300, selling: false });
+  assert.equal(win.selling, true);
+  assert.equal(win.sold, 0);
+  let s = lootStep(newLoot(), { gold: 1000, sold: 0, potions: [], paused: false });
+  s = lootStep(s, { gold: 1000, ...win, potions: [], paused: win.selling });
+  assert.equal(s.goldSpent, 0);
+  assert.equal(s.goldGained, 0);
+  // Venda ativa so antes ou so depois tambem pausa; sem venda nenhuma, nao.
+  assert.equal(saleWindow({ sold: 5, selling: true }, { sold: 5, selling: false }).selling, true);
+  assert.equal(saleWindow({ sold: 5, selling: false }, { sold: 5, selling: true }).selling, true);
+  assert.deepEqual(saleWindow({ sold: 5, selling: false }, { sold: 5, selling: false }), { sold: 5, selling: false });
 });

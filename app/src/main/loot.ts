@@ -3,7 +3,7 @@
 // so se liga o engine da conta, os itens de pocao (que nao contam como drop) e o gold
 // que as vendas do proprio bot somaram.
 
-import { type LootRead, readLoot } from "../controller/loot";
+import { type LootRead, readLoot, saleWindow } from "../controller/loot";
 import { OPT, readOptions, SUPPLY_SLOTS } from "../controller/train";
 import { sendCommand } from "./engine";
 import { nameInventoryItems } from "./inventory";
@@ -18,13 +18,15 @@ export interface LootReply extends LootRead {
 export async function readLootFor(port: number, withBag: boolean, knownIds: unknown): Promise<LootReply> {
   const q = (tag: string, body: string) => sendCommand("127.0.0.1", port, tag, body);
   const known = Array.isArray(knownIds) ? knownIds.filter((n): n is number => Number.isInteger(n) && n > 0).slice(0, 600) : [];
+  const before = { sold: soldGold(port), selling: sellingNow(port) };
   const r = await readLoot(q, withBag, known);
   let potions: number[] = [];
   if (withBag) {
     const slots = await readOptions(q, [...SUPPLY_SLOTS.hp, ...SUPPLY_SLOTS.mp, OPT.StripHarmfulEffectItem]);
     potions = Object.values(slots).filter((v): v is number => typeof v === "number" && v > 0);
   }
-  return { ...r, sold: soldGold(port), selling: sellingNow(port), potions };
+  const sale = saleWindow(before, { sold: soldGold(port), selling: sellingNow(port) });
+  return { ...r, ...sale, potions };
 }
 
 // Nome traduzido de cada id (o cache do painel da mochila, por conta).

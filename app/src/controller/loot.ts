@@ -125,6 +125,19 @@ export interface LootSample {
   paused: boolean; // atividade, venda do bot, login, vigia ou fora de mundo: so renova a base
 }
 
+export interface SaleView {
+  sold: number;
+  selling: boolean;
+}
+
+// A leitura do gold abre a chamada e a da mochila dura segundos. O ledger e a bandeira de
+// venda sao lidos antes e depois: o `sold` fica o do instante do gold (antes), e qualquer
+// venda que encoste na leitura (ativa antes, ativa depois ou com credito novo) pausa a
+// rodada, senao o credito que o gold nao tem viraria "gold gasto".
+export function saleWindow(before: SaleView, after: SaleView): SaleView {
+  return { sold: before.sold, selling: before.selling || after.selling || before.sold !== after.sold };
+}
+
 export interface LootStats {
   goldGained: number;
   goldSpent: number;
