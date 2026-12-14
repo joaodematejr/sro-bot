@@ -43,6 +43,7 @@ import type { GuildBossConfig } from "../controller/guildboss";
 import { isGuildBossOpen, isInGuildBossArena, runGuildBoss, stopGuildBoss } from "./guildboss";
 import type { SekhmetConfig } from "../controller/sekhmet";
 import { isInSekhmetArena, isSekhmetOpen, runSekhmet, stopSekhmet } from "./sekhmet";
+import { forgetInventory, readInventoryFor } from "./inventory";
 import type { HorseRaceConfig } from "../controller/horserace";
 import { isHorseRaceOpen, isInHorseRace, runHorseRace, stopHorseRace } from "./horserace";
 import type { CardAlbumConfig } from "../controller/cardalbum";
@@ -197,7 +198,10 @@ function applySettings(s: AppSettings): void {
   setEmulator(s);
   setAdbBin(resolveAdb(s, fs.existsSync));
   for (const a of accounts.values()) {
-    if (gameChanged) a.lastLogin = {};
+    if (gameChanged) {
+      a.lastLogin = {};
+      forgetInventory(a.port);
+    }
     a.serial = accountSerial(a.instance);
   }
 }
@@ -543,6 +547,9 @@ ipcMain.handle("engine:bag", async (e) => {
     used: u.ok === true && typeof u.int === "number" ? u.int : undefined,
   };
 });
+
+// Lista de itens da mochila ou do armazem (so leitura, pro painel).
+ipcMain.handle("engine:inventory", async (e, kind: unknown) => readInventoryFor(acct(e).port, kind));
 
 // A outra versao do jogo (o APK que nao esta na configuracao) esta aberta?
 // null = nao. Leitura sem root, pro aviso do topo e pro log do watchdog.
