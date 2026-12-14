@@ -1041,3 +1041,55 @@ Mapeado ao vivo, só leitura (FIND, ENUM, OBJV, GETP), com a corrida fechada.
 - Sem prova: a entrada, o `RaceHandler` durante a corrida e o fim; conferir na
   próxima abertura (seg, qua, sex).
 
+## Lista da mochila e do armazem no painel (2026-12-14, confirmado ao vivo)
+
+Tudo por `GETP`/`OBJV`/`KEYS`/`FIND`, so leitura, no engine ja injetado, com o char (nivel 88) no mundo e o bot
+caçando. Nenhuma acao no jogo; nada de injecao (o engine ja estava ativo, base de backup intocada).
+Conferido tambem por teste manual do usuario em 2026-12-14: o print da mochila e do armazem no jogo bate com as
+listas do app e os botoes "Ler mochila" e "Ler armazem" funcionaram.
+
+- Mochila: `XBagDocument ItemBag Items get_Count` (268 na leitura) e, por espaco, `get_Item:<i> itemID`, `itemCount`,
+  `bBinding`; nome por `Localization Localize:"ItemList_ItemName_<id>"` (todos os 268 e os 55 do armazem vieram
+  traduzidos, em ingles). Espacos livres: `XBagDocument GetEmptySlotCount` (25; negativo, como o -97 de logo depois
+  de reconectar, nao conta). Soma por item conferida com `XBagDocument GetItemCount:<id>,0` (bateu em 10 de 11 ids;
+  a divergencia foi a pocao de MP, que o bot gastou entre as duas leituras: 25 viraram 3. A lista nao e um retrato
+  exato com o bot cacando).
+- **Formato do GETP inteiro:** toda resposta vem como `{"ok":true,"int":N,"bool":B}` com `bool = (N != 0)`, ate para
+  quantidade (25 vem com `bool:true`). `bBinding` e inteiro 0 ou 1 (`{"int":1,"bool":true}` preso,
+  `{"int":0,"bool":false}` nao preso), nao um bool de verdade. Indice fora da lista:
+  `{"ok":false,"erro":"indice fora: get_Item:55"}`. Na mochila, 259 de 268 itens estavam presos; no armazem, 37 de 55
+  (os bichos, como Penguin e Fox, nao).
+- **Armazem = `XVaultItemDocument`** (o "Vault"; nenhuma classe de documento tem "Ware" no nome). Lista de itens:
+  `XVaultItemDocument m_vaultBag Items` (ou `XVaultItemDocument get_VaultBag Items`), o mesmo tipo `XBag` da mochila,
+  com `get_Count`, `get_Item:<i> itemID|itemCount|bBinding` iguais. Leu 55 itens (indice 55 recusa). Funciona com a
+  janela do armazem fechada (`IsOpenVaultDlg` = 0): o documento e preenchido no login (`InitVaultItem`) e mantido
+  pelo `PtcG2C_WareHouseItemChangedNtf`. Outros membros vistos: `get_NumOfFreeSlots` 40, `get_NumOfPaidSlots` 260,
+  `GetTotalExpandedSlots` 60 (a conta de capacidade nao foi conferida, entao o painel nao mostra espacos livres do
+  armazem), `m_expandNum`/`m_expandTimes` 20, `GetVaultItemByUID(ulong)`, `IsOpenVaultDlg`, `CloseVaultDlg`.
+- **Como achei:** `FIND Ware` so devolveu tipos de rede (`KKSG.WareHouseItemChanged`, `WareHouseExpandData`,
+  `Process_PtcG2C_WareHouseItemChangedNtf`...), `FIND Storage` so `FashionStorage*`, `FIND Depot` nada e `FIND Bank` so
+  `ArtifactBuffBank`; o `OBJV XBagDocument` mostrou `ItemBag`, `EquipBag`, `EmblemBag`, `ArtifactBag` e nenhum cofre.
+  Entao listei todos os documentos: `OBJV XBagDocument _host` (o `XDocuments`) tem `_componentsDict`
+  (`Dictionary<UInt32,XComponent>`, 245 documentos); `KEYS XBagDocument _host _componentsDict` da as chaves e
+  `GETP XBagDocument _host _componentsDict get_Item:<chave> GetType get_Name` da o nome de cada um (a chave pode ser
+  negativa). Entre eles, `XVaultItemDocument` (alem de `ArtifactBagDocument`, `XFashionStorageDocument` e
+  `AuctionHouseDocument`); `OBJV XVaultItemDocument` mostrou o campo `m_vaultBag : XBag`. A mesma receita serve para
+  achar qualquer documento que a busca por nome de classe nao ache.
+- Falha de leitura: o engine vivo recusa campo ou classe que nao existe com `{"ok":false,"erro":...}` (resposta; a
+  lista segue com "?"); timeout, conexao fechada ou `ok:false` sem `erro` contam como engine pendurado
+  (`isTransportError`). 3 pendurados seguidos no `itemID` (a conta atravessa os lotes de leitura), ou 3 acumulados em
+  `itemCount`/nome/`bBinding` (so um espaco sem falha zera), levam ao aborto com "leitura interrompida", mas um lote
+  que levaria ao aborto e lido UMA vez de novo antes (soluco do engine derruba os 4 espacos em voo juntos). Medido num
+  engine falso local que fica mudo: aborto por `itemID` ~8 s (2 lotes x 4 s), por falhas so de
+  `itemCount`/nome/`bBinding` ~24 s (3 leituras de 4 s por espaco, 2 lotes); so o `get_Count` pendurado custa 4 s.
+- Tempo (so leitura, 2026-12-14, 269 itens, 2 repeticoes com ordem alternada, bot cacando): sequencial a frio (nomes
+  sem cache) 36,0 a 36,5 s; sequencial a quente (nomes em cache) 27,7 a 28,6 s; lotes de 4 a frio 4,2 a 4,5 s; lotes de
+  4 a quente 3,7 a 4,3 s; armazem (55 itens) 1,1 s a frio. Cada `GETP` e uma conexao curta pelo `adb forward`
+  (~35 ms sequencial). O cache de nomes vale ~8 s no sequencial e <0,5 s em lotes; com o mesmo estado de cache os
+  lotes ficam ~8x a 9x mais rapidos, acima do teorico de 4x, e a causa nao foi separada (hipotese nao testada: o
+  engine atende conexoes simultaneas no mesmo ciclo e a latencia por leitura nao soma).
+- Cofre recem-logado: o documento pode existir sem ter sido preenchido pelo servidor (`InitVaultItem`), e a leitura
+  mostraria 0 itens, igual a um cofre vazio. Nenhum campo lido distingue os dois casos (`m_numOfFreeSlots` e
+  `m_numOfPaidSlots` marcavam 0 no `OBJV` enquanto os getters deram 40 e 260, entao os getters provavelmente sao calculados e nao
+  indicam carga); nao deu para testar com um login novo sem derrubar o jogo em uso. O painel avisa no resumo de 0
+  itens.

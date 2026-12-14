@@ -8,6 +8,7 @@ import { type Rage, ragePct, rageText } from "../controller/berserk";
 import { parseNames } from "../controller/party";
 import type { BuffTarget } from "../controller/team";
 import { bagLevel, bagStep, bagText, type BagWatch } from "../controller/bag";
+import { filterItems, type InventoryKind, type InventoryResult, inventorySummary } from "../controller/inventory";
 import { dueDailies, gameDay } from "../controller/daily";
 import { EVENT_GATE_MAX_MS, type EventGate, eventHolding, nextEventGate, NO_EVENT } from "../controller/eventgate";
 import { luckyMoneyWindow } from "../controller/freebies";
@@ -157,6 +158,7 @@ declare global {
       aiModels: () => Promise<string[]>;
       credGet: () => Promise<{ has: boolean }>;
       bag: () => Promise<{ empty?: number; used?: number }>;
+      inventory: (kind: InventoryKind) => Promise<InventoryResult>;
       credSet: (id: string, pwd: string) => Promise<{ ok: boolean; erro?: string; has: boolean }>;
       tgGet: () => Promise<TgState>;
       tgSet: (s: Partial<TgSettings>, token?: string) => Promise<TgState>;
@@ -3020,6 +3022,69 @@ async function checkBag(): Promise<void> {
   }
 }
 
+// ---- Lista da mochila e do armazem (so leitura) ----
+
+let invLast: InventoryResult | undefined;
+let invAt = 0; // quando invLast foi lido
+let invBusy = false;
+
+function clearInventoryView(): void {
+  $("inv-rows").replaceChildren();
+  $("inv-source").textContent = "";
+}
+
+// Nome do item vem do jogo: so textContent, nunca innerHTML. Durante uma leitura a
+// tela fica em "lendo..." (digitar no filtro nao troca isso pelo resumo antigo).
+function renderInventory(): void {
+  if (invBusy) return;
+  clearInventoryView();
+  if (!invLast) return;
+  // Leitura interrompida mostra o que leu, com o resumo dizendo que a lista e PARCIAL.
+  const shown = filterItems(invLast.items, ($("inv-filter") as HTMLInputElement).value);
+  const label = invLast.kind === "bag" ? "Mochila" : "Armazém";
+  const filtered = shown.length !== invLast.items.length ? ` (mostrando ${shown.length})` : "";
+  $("inv-summary").textContent = `${label}, lido às ${new Date(invAt).toLocaleTimeString("pt-BR")}: ${inventorySummary(invLast)}${filtered}`;
+  if (invLast.source)
+    $("inv-source").textContent = `caminho no engine: ${invLast.source}`;
+  for (const it of shown) {
+    const tr = document.createElement("tr");
+    tr.className = "border-t border-line";
+    const cells = [
+      String(it.slot + 1),
+      `${it.name} (${it.id})`,
+      it.count === undefined ? "?" : it.count.toLocaleString("pt-BR"),
+      it.bound === undefined ? "?" : it.bound ? "sim" : "",
+    ];
+    cells.forEach((text, i) => {
+      const td = document.createElement("td");
+      td.className = i === 2 ? "py-1 pr-2 text-right font-mono" : "py-1 pr-2";
+      td.textContent = text;
+      tr.appendChild(td);
+    });
+    $("inv-rows").appendChild(tr);
+  }
+}
+
+async function readInventoryList(kind: InventoryKind): Promise<void> {
+  if (invBusy) return;
+  invBusy = true;
+  invLast = undefined; // o resultado antigo some: nao fica lista velha ao lado de "lendo..."
+  clearInventoryView();
+  const buttons = [$("btn-inv-bag"), $("btn-inv-warehouse")] as HTMLButtonElement[];
+  buttons.forEach((b) => (b.disabled = true));
+  $("inv-summary").textContent = "lendo...";
+  try {
+    invLast = await window.sro.inventory(kind);
+  } catch (e) {
+    invLast = { ok: false, kind, items: [], erro: e instanceof Error ? e.message : String(e) };
+  } finally {
+    invBusy = false; // o botao volta mesmo se a leitura falhar
+    invAt = Date.now();
+    buttons.forEach((b) => (b.disabled = false));
+  }
+  renderInventory();
+}
+
 // ---- Alarme de EXP/h (training time x10 acabando sem ninguem ver) ----
 
 let ratePoints: RatePoint[] = [];
@@ -3563,6 +3628,9 @@ function wire(): void {
 
   $("btn-once").addEventListener("click", readOnce);
   $("btn-stats-reset").addEventListener("click", resetStats);
+  $("btn-inv-bag").addEventListener("click", () => void readInventoryList("bag"));
+  $("btn-inv-warehouse").addEventListener("click", () => void readInventoryList("warehouse"));
+  $("inv-filter").addEventListener("input", renderInventory);
 
   applyTrainUi(loadTrainConfig());
   for (const id of ["tr-deaths", "tr-potions", "tr-sw-few", "tr-sw-min", "tr-sw-radius", "tr-sw-deaths-on", "tr-sw-deaths",

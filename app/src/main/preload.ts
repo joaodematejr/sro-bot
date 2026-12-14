@@ -115,6 +115,7 @@ contextBridge.exposeInMainWorld("sro", {
   aiModels: () => ipcRenderer.invoke("ai:models"),
   credGet: () => ipcRenderer.invoke("cred:get"),
   bag: () => ipcRenderer.invoke("engine:bag"),
+  inventory: (kind: "bag" | "warehouse") => ipcRenderer.invoke("engine:inventory", kind),
   credSet: (id: string, pwd: string) => ipcRenderer.invoke("cred:set", id, pwd),
   tgGet: () => ipcRenderer.invoke("tg:get"),
   tgSet: (s: unknown, token?: string) => ipcRenderer.invoke("tg:set", s, token),

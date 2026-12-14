@@ -178,6 +178,29 @@
                 </div>
               </div>
 
+              <div class="panel p-4 space-y-3">
+                <div class="flex items-center justify-between gap-3">
+                  <div>
+                    <div class="text-sm font-semibold">Mochila e armazém <span class="text-xs text-muted font-normal">(só leitura)</span></div>
+                    <div class="text-xs text-muted">lista o que o jogo mostra na mochila ou no armazém. Não move, usa nem vende nada</div>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <button id="btn-inv-bag" class="btn">Ler mochila</button>
+                    <button id="btn-inv-warehouse" class="btn">Ler armazém</button>
+                  </div>
+                </div>
+                <input id="inv-filter" type="text" placeholder="filtrar por nome ou id" class="w-full bg-ink-500 border border-line rounded px-2 py-1 text-xs text-gray-200" />
+                <div id="inv-summary" class="text-xs text-muted">sem leitura</div>
+                <div id="inv-source" class="text-xs text-muted font-mono break-all"></div>
+                <div class="text-xs text-muted">a leitura é item por item: com o bot caçando, a mochila pode se reordenar no meio e a lista não é um retrato exato. "?" = o engine não devolveu o valor</div>
+                <div class="max-h-72 overflow-y-auto">
+                  <table class="w-full text-xs">
+                    <thead><tr class="text-muted text-left"><th class="py-1 pr-2">Esp.</th><th class="pr-2">Item</th><th class="pr-2 text-right">Qtd</th><th>Preso</th></tr></thead>
+                    <tbody id="inv-rows"></tbody>
+                  </table>
+                </div>
+              </div>
+
               <div class="panel p-4">
                 <div class="stat-label mb-2">Resposta bruta do engine</div>
                 <pre id="p-raw" class="text-xs text-muted font-mono whitespace-pre-wrap">-</pre>
