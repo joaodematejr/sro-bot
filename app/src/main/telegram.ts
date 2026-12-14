@@ -12,11 +12,12 @@ export interface TelegramSettings {
   enabled: boolean;
   problems: boolean; // morte, queda, mochila cheia, EXP/h caiu
   done: boolean; // treino e Continental concluidos
+  social: boolean; // amigo online e mensagem privada (sem o texto da mensagem)
   chatId?: number;
   chatName?: string;
 }
 
-const DEFAULTS: TelegramSettings = { enabled: false, problems: true, done: false };
+const DEFAULTS: TelegramSettings = { enabled: false, problems: true, done: false, social: true };
 const API = "https://api.telegram.org/bot";
 const TIMEOUT_MS = 15000;
 
@@ -37,6 +38,7 @@ export function loadTelegram(): TelegramSettings {
       enabled: s.enabled === true,
       problems: s.problems !== false,
       done: s.done === true,
+      social: s.social !== false,
       chatId: typeof s.chatId === "number" ? s.chatId : undefined,
       chatName: typeof s.chatName === "string" ? s.chatName : undefined,
     };
@@ -66,6 +68,7 @@ export function saveTelegram(s: Partial<TelegramSettings>, token?: string): Tele
     enabled: s.enabled ?? cur.enabled,
     problems: s.problems ?? cur.problems,
     done: s.done ?? cur.done,
+    social: s.social ?? cur.social,
   };
   if (token !== undefined) {
     if (!token.trim()) {
@@ -124,7 +127,8 @@ export async function testTelegram(): Promise<void> {
 export async function alertTelegram(a: TelegramAlert, charName?: string): Promise<boolean> {
   const s = loadTelegram();
   if (!s.enabled || s.chatId === undefined || !hasTelegramToken()) return false;
-  if (a.group === "problem" ? !s.problems : !s.done) return false;
+  const groupOn = a.group === "problem" ? s.problems : a.group === "social" ? s.social : s.done;
+  if (!groupOn) return false;
   const now = Date.now();
   if (!alertDue(last, a.kind, now)) return false;
   last[a.kind] = now;

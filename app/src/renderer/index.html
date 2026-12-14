@@ -19,6 +19,8 @@
         <span id="game-other-alert" class="pill bg-warn/20 text-warn hidden" title="">outra versão aberta</span>
         <span id="bag-alert" class="pill bg-danger/20 text-danger hidden" title="">mochila</span>
         <span id="exp-alert" class="pill bg-danger/20 text-danger hidden" title="">EXP/h caiu</span>
+        <span id="pm-alert" class="pill bg-info/20 text-info hidden cursor-pointer" title="">mensagem privada</span>
+        <span id="friend-alert" class="pill bg-ok/20 text-ok hidden cursor-pointer" title="">amigo online</span>
         <span id="conn" class="pill bg-ink-600 text-muted">
           <span id="conn-dot" class="w-2 h-2 rounded-full bg-muted"></span>
           <span id="conn-text">desconectado</span>
@@ -199,6 +201,13 @@
                     <tbody id="inv-rows"></tbody>
                   </table>
                 </div>
+              </div>
+
+              <div class="panel p-4 space-y-1">
+                <div class="text-sm font-semibold">Amigos e mensagens privadas <span class="text-xs text-muted font-normal">(só leitura)</span></div>
+                <div class="text-xs text-muted">avisa no topo, no Windows e (se ligado) no Telegram quando um amigo entra online ou chega mensagem privada. O aviso leva só o nome, nunca o texto</div>
+                <div class="text-xs text-gray-300">Amigos: <span id="soc-friends" class="text-muted">sem leitura</span></div>
+                <div class="text-xs text-gray-300">Privado: <span id="soc-pm" class="text-muted">sem leitura</span></div>
               </div>
 
               <div class="panel p-4">
@@ -762,6 +771,7 @@
                   <label class="flex items-center gap-2"><input type="checkbox" id="tg-enabled" /> Mandar avisos</label>
                   <label class="flex items-center gap-2" title="morte, queda da conexao, jogo congelado, outro aparelho, mochila cheia, EXP/h caiu, unico por perto"><input type="checkbox" id="tg-problems" /> Problemas</label>
                   <label class="flex items-center gap-2" title="treino e Continental concluidos"><input type="checkbox" id="tg-done" /> Fim de atividade</label>
+                  <label class="flex items-center gap-2" title="amigo que entra online e mensagem privada nova (so o nome, nunca o texto da mensagem)"><input type="checkbox" id="tg-social" /> Amigos e mensagens</label>
                 </div>
                 <div class="flex items-center gap-3">
                   <button id="btn-tg-link" class="btn btn-gold">Ligar</button>

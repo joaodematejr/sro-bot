@@ -113,6 +113,7 @@ const EVENT_RULES: [string, RegExp][] = [
   ["exp atividade", /^\[exp\] /],
   ["skills", /(^|\] )(maestrias|skills): /],
   ["venda", /venda do lixo: \d+ espaco/],
+  ["social", /^\[amigos\] .+ entrou online\.$|^\[chat\] mensagem privada de /],
   ["buff", /(Exp Booster|pergaminho de dano|VIP STR\/INT)( ativado|: .* nao foi usado)/],
 ];
 

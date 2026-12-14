@@ -68,7 +68,7 @@ export const itemFieldBody = (source: string, index: number, field: string) =>
 export const nameBody = (id: number) => `Localization Localize:"ItemList_ItemName_${Math.floor(id)}"`;
 
 // GETP que nunca rejeita: q rejeitada vira leitura falha, como o resolve {ok:false} do engine.
-async function read(q: Query, body: string): Promise<Record<string, unknown>> {
+export async function read(q: Query, body: string): Promise<Record<string, unknown>> {
   try {
     return await q("GETP", body);
   } catch (e) {

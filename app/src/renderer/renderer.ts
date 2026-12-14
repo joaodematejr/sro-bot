@@ -8,6 +8,19 @@ import { type Rage, ragePct, rageText } from "../controller/berserk";
 import { parseNames } from "../controller/party";
 import type { BuffTarget } from "../controller/team";
 import { bagLevel, bagStep, bagText, type BagWatch } from "../controller/bag";
+import {
+  type FriendsRead,
+  type FriendWatch,
+  friendLogLine,
+  friendsSummary,
+  friendStep,
+  newFriendWatch,
+  newPmWatch,
+  PM_CHANNEL,
+  pmLogLine,
+  type PmWatch,
+  pmStep,
+} from "../controller/social";
 import { filterItems, type InventoryKind, type InventoryResult, inventorySummary } from "../controller/inventory";
 import { dueDailies, gameDay } from "../controller/daily";
 import { EVENT_GATE_MAX_MS, type EventGate, eventHolding, nextEventGate, NO_EVENT } from "../controller/eventgate";
@@ -74,6 +87,7 @@ interface TgSettings {
   enabled: boolean;
   problems: boolean;
   done: boolean;
+  social: boolean;
   chatId?: number;
   chatName?: string;
 }
@@ -159,6 +173,7 @@ declare global {
       credGet: () => Promise<{ has: boolean }>;
       bag: () => Promise<{ empty?: number; used?: number }>;
       inventory: (kind: InventoryKind) => Promise<InventoryResult>;
+      friends: () => Promise<FriendsRead>;
       credSet: (id: string, pwd: string) => Promise<{ ok: boolean; erro?: string; has: boolean }>;
       tgGet: () => Promise<TgState>;
       tgSet: (s: Partial<TgSettings>, token?: string) => Promise<TgState>;
@@ -3022,6 +3037,63 @@ async function checkBag(): Promise<void> {
   }
 }
 
+// ---- Amigo online e mensagem privada (so leitura; ver controller/social) ----
+
+let friendWatch: FriendWatch = newFriendWatch();
+let pmWatch: PmWatch = newPmWatch();
+let socialBusy = false;
+
+// Selo no topo (fica ate o clique), notificacao do Windows e a linha do log, que e o que
+// o Telegram e o historico leem. Nada do texto da mensagem sai daqui.
+function socialAlert(pillId: string, text: string, notifyTitle: string, logLine: string): void {
+  const pill = $(pillId);
+  pill.textContent = text;
+  pill.title = `${text} (clique pra limpar)`;
+  pill.classList.remove("hidden");
+  log(logLine);
+  try {
+    new Notification(notifyTitle, { body: text });
+  } catch {
+    /* sem notificacao do sistema: ficam o selo e o log */
+  }
+}
+
+async function checkFriends(): Promise<void> {
+  const r = await window.sro.friends();
+  $("soc-friends").textContent = friendsSummary(r, Date.now());
+  const step = friendStep(friendWatch, r, Date.now());
+  friendWatch = step.watch;
+  for (const name of step.entered) socialAlert("friend-alert", `amigo online: ${name}`, "SRO Bot: amigo online", friendLogLine(name));
+}
+
+async function checkPrivate(): Promise<void> {
+  const msgs = await window.sro.chat(PM_CHANNEL, pmWatch.lastId ?? -1);
+  const step = pmStep(pmWatch, msgs, Date.now());
+  pmWatch = step.watch;
+  $("soc-pm").textContent = msgs === null ? "sem leitura" : `lido às ${new Date().toLocaleTimeString("pt-BR")}`;
+  for (const f of step.fresh) socialAlert("pm-alert", `mensagem privada de ${f.peer}`, "SRO Bot: mensagem privada", pmLogLine(f.peer, f.count));
+}
+
+// Um por vez: o jogo fechado, o char fora de mundo ou o login em curso zeram as bases
+// (a lista do cliente recarrega, e a primeira leitura depois so grava a base).
+async function socialTick(readFriendsNow: boolean): Promise<void> {
+  if (socialBusy) return;
+  if (!polling || !gameOpen || watchdogBusy || loggingIn || outOfWorldSince !== 0) {
+    if (!gameOpen || outOfWorldSince !== 0) {
+      friendWatch = newFriendWatch();
+      pmWatch = newPmWatch();
+    }
+    return;
+  }
+  socialBusy = true;
+  try {
+    await checkPrivate().catch(() => undefined);
+    if (readFriendsNow) await checkFriends().catch(() => undefined);
+  } finally {
+    socialBusy = false;
+  }
+}
+
 // ---- Lista da mochila e do armazem (so leitura) ----
 
 let invLast: InventoryResult | undefined;
@@ -3146,6 +3218,7 @@ function showTg(st: TgState, msg?: string): void {
   ($("tg-enabled") as HTMLInputElement).checked = s.enabled;
   ($("tg-problems") as HTMLInputElement).checked = s.problems;
   ($("tg-done") as HTMLInputElement).checked = s.done;
+  ($("tg-social") as HTMLInputElement).checked = s.social;
   const linked = s.chatId !== undefined;
   ($("btn-tg-test") as HTMLButtonElement).disabled = !linked;
   ($("btn-tg-link") as HTMLButtonElement).disabled = !st.hasToken;
@@ -3175,7 +3248,7 @@ async function wireTelegram(): Promise<void> {
     const r = await window.sro.tgSet({}, "");
     showTg(r, r.ok ? "token apagado." : "nao apagou: " + (r.erro ?? "erro"));
   });
-  for (const [id, key] of [["tg-enabled", "enabled"], ["tg-problems", "problems"], ["tg-done", "done"]] as const) {
+  for (const [id, key] of [["tg-enabled", "enabled"], ["tg-problems", "problems"], ["tg-done", "done"], ["tg-social", "social"]] as const) {
     $(id).addEventListener("change", async () => showTg(await window.sro.tgSet({ [key]: ($(id) as HTMLInputElement).checked })));
   }
   showTg(await window.sro.tgGet());
@@ -3749,6 +3822,10 @@ function wire(): void {
   window.setInterval(() => void maybeRunSekhmet().catch((e) => log(`Sekhmet War: checagem falhou: ${String(e)}`)), GB_CHECK_MS);
   window.setInterval(() => void maybeRunHorseRace().catch((e) => log(`Horse Racing: checagem falhou: ${String(e)}`)), GB_CHECK_MS);
   window.setInterval(() => void checkTimedEvents().catch(() => undefined), GB_CHECK_MS);
+  // Amigo online e mensagem privada: o privado a cada 15 s, os amigos a cada 30 s.
+  let socialN = 0;
+  window.setInterval(() => void socialTick(socialN++ % 2 === 0), 15 * 1000);
+  for (const id of ["pm-alert", "friend-alert"]) $(id).addEventListener("click", () => $(id).classList.add("hidden"));
   // Mochila: confere a cada 2 min com o bot rodando e o char em mundo.
   window.setInterval(() => {
     if (polling && !watchdogBusy && !loggingIn && outOfWorldSince === 0) void checkBag().catch(() => undefined);

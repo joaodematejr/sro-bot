@@ -1116,3 +1116,32 @@ Pergunta do roadmap: o auto-play do jogo usa remedio de debuff? Achado: **o jogo
 - Nao ha como saber o debuff ativo pelo engine hoje: o `BUFS` lista os buffs do char, mas os ids/chaves de veneno e queimadura
   nao foram achados (a chave e `BuffList_BuffName_<id>_<nivel>`; sem enumerar a tabela de buffs nao ha como filtrar por tipo).
   Por isso o bot nao aciona cura sozinho: so vigia o estoque do que o jogo ja usa.
+
+## Avisos de amigo online e mensagem privada (2026-12-14, so leitura ao vivo)
+
+Mapeado com `FIND Friend`, `OBJV` e `GETP` no engine ja injetado (char xJoao, Lv.88, sem agir no jogo).
+
+- **`XFriendsDocument` nao guarda a lista de amigos.** `OBJV` mostra so `m_listPlatFriendsRank` e `m_selfPlatRank` (amigos da
+  plataforma, tipo QQ, nulos aqui), `_FriendsVipInfo`, `syncFriendsData` (0), `entertimer` e `lastRequestAll` (hora unix do
+  ultimo `ReqFriendsInfo`, 1797279579 = hoje). `get_FriendsTabCount` = 9 e `GetFriendsTabItemByIndex:<i>` devolvem as ABAS da
+  tela de amigos (`RowData`: `TabID`, `TabName`, `NumLimit` 200), nao amigos. O roadmap apontava este documento: nao e ele.
+- **A lista que o cliente usa fica no `XChatDocument`:** `XChatDocument ChatFriendList` (`List<ChatFriendData>` em 0x68). Cada
+  `ChatFriendData` tem `get_isOnline` (bool), `get_friendData` (`KKSG.Friend2Client`: `get_name`, `get_roleid`, `get_level`,
+  `get_lastlogin`, `get_guildname`...) e `get_degreelevel`. Os nomes dos getters vieram do `FIND`; o caminho
+  `ChatFriendList get_Item:<i> get_isOnline` e `... get_friendData get_name` e o que o app le.
+- **SEM PROVA AO VIVO:** nesta conta `XChatDocument ChatFriendList get_Count` = 0, e `XFriendsView friendData`,
+  `blockFriendData`, `applyData` e `sentData` tambem 0 (a `XFriendsView` e a tela, `m_bLoaded` = 0). Nao sei se o char nao tem
+  amigos ou se a lista so enche com a tela de amigos aberta (o jogo pede com `ReqFriendsInfo`, uma chamada de rede que nao fiz:
+  seria agir no jogo). Por isso os getters dos itens (`get_isOnline`, `get_friendData get_name`) nunca foram lidos num objeto
+  real; o parser e os testes usam o formato dos nomes do `FIND`. Pra provar: um amigo na lista do jogo e ele entrando online.
+  O painel mostra "Amigos: N online de M" pra conferir com a tela do jogo e, com M = 0, avisa que a lista pode estar vazia.
+- **Convencao do GETP confirmada:** o `bool` e confiavel e o `int` de um campo bool traz lixo nos bytes de cima
+  (`isSelfSender` falso: `int` 1073741824 / -1073741824 / -805306368 e `bool` false; verdadeiro: `int` 1610612737, `bool` true).
+  Por isso o leitor de amigos usa `bool` e nunca `int != 0`.
+- **Mensagem privada = canal 3 do `XChatDocument GetChatInfoList:3`** (o que o painel ja le desde a 0.148.0). Lido hoje: 2
+  mensagens (ids 2 e 3), as duas `isSelfSender` true (enviadas pelo proprio char), `mSenderName` = xJoao, `mReceiverName` =
+  destinatario; `GetChatInfoList:1` (Mundo) e `:2` (Guilda) tem 201 cada, `:7` (Party) da "campo nulo" fora de party.
+  `_idCounter` do documento = 3205. Uma leitura so das novas (sem nenhuma) custa 2 GETP (`get_Count` e o `id` da ultima): 88 ms.
+- **SEM PROVA AO VIVO:** o aviso com uma mensagem RECEBIDA (`isSelfSender` false no canal 3). O caminho e o mesmo do chat do
+  painel, so que o aviso exige `self` false e `id` novo. Pra provar: mandar um sussurro pro xJoao de outro char.
+- O aviso nao leva o texto da mensagem: o log vira diagnostico que o usuario manda pra fora e o Telegram e de terceiro.
