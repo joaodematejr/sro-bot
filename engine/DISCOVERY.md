@@ -1101,7 +1101,7 @@ Pergunta do roadmap: o auto-play do jogo usa remedio de debuff? Achado: **o jogo
 - O enum `XOptionsDefine` (`ENUM XOptionsDefine`) tem, junto das opcoes do auto-play (4001..4042), **`StripEffectThreshold` = 4013**
   e **`StripHamfulEffectItem` = 4038** (a grafia "Hamful" e do jogo): o espaco do item de "remover efeito nocivo", ao lado dos
   espacos de pocao (HpHealItem1/2 4034/4035, MpHealItem1/2 4036/4037). Le com `XOptionsDocument GetValue:<id>`.
-- No char de teste (xJoao, Lv.88, auto-play ligado): `GetValue:4038` = 351002204, que o jogo traduz como "Special Universal Pill
+- No char de teste (char principal, Lv.88, auto-play ligado): `GetValue:4038` = 351002204, que o jogo traduz como "Special Universal Pill
   (small)", descricao "Reduce duration of abnormal statuses." (`Localization Localize:"ItemList_ItemName_351002204"` e
   `..._ItemDescription_...`), com 5619 unidades (`XBagDocument GetItemCount:351002204,0`); `GetValue:4013` = 5.
 - Antes, o bot lia so os 4 espacos de pocao (`readSupply`) e avisava quando HP ou MP acabavam. O espaco 4038 ficava de fora, e o
@@ -1119,7 +1119,7 @@ Pergunta do roadmap: o auto-play do jogo usa remedio de debuff? Achado: **o jogo
 
 ## Avisos de amigo online e mensagem privada (2026-12-14, so leitura ao vivo)
 
-Mapeado com `FIND Friend`, `OBJV` e `GETP` no engine ja injetado (char xJoao, Lv.88, sem agir no jogo).
+Mapeado com `FIND Friend`, `OBJV` e `GETP` no engine ja injetado (char principal, Lv.88, sem agir no jogo).
 
 - **`XFriendsDocument` nao guarda a lista de amigos.** `OBJV` mostra so `m_listPlatFriendsRank` e `m_selfPlatRank` (amigos da
   plataforma, tipo QQ, nulos aqui), `_FriendsVipInfo`, `syncFriendsData` (0), `entertimer` e `lastRequestAll` (hora unix do
@@ -1139,11 +1139,11 @@ Mapeado com `FIND Friend`, `OBJV` e `GETP` no engine ja injetado (char xJoao, Lv
   (`isSelfSender` falso: `int` 1073741824 / -1073741824 / -805306368 e `bool` false; verdadeiro: `int` 1610612737, `bool` true).
   Por isso o leitor de amigos usa `bool` e nunca `int != 0`.
 - **Mensagem privada = canal 3 do `XChatDocument GetChatInfoList:3`** (o que o painel ja le desde a 0.148.0). Lido hoje: 2
-  mensagens (ids 2 e 3), as duas `isSelfSender` true (enviadas pelo proprio char), `mSenderName` = xJoao, `mReceiverName` =
+  mensagens (ids 2 e 3), as duas `isSelfSender` true (enviadas pelo proprio char), `mSenderName` = o proprio char, `mReceiverName` =
   destinatario; `GetChatInfoList:1` (Mundo) e `:2` (Guilda) tem 201 cada, `:7` (Party) da "campo nulo" fora de party.
   `_idCounter` do documento = 3205. Uma leitura so das novas (sem nenhuma) custa 2 GETP (`get_Count` e o `id` da ultima): 88 ms.
 - **SEM PROVA AO VIVO:** o aviso com uma mensagem RECEBIDA (`isSelfSender` false no canal 3). O caminho e o mesmo do chat do
-  painel, so que o aviso exige `self` false e `id` novo. Pra provar: mandar um sussurro pro xJoao de outro char.
+  painel, so que o aviso exige `self` false e `id` novo. Pra provar: mandar um sussurro pro char principal de outro char.
 - O aviso nao leva o texto da mensagem: o log vira diagnostico que o usuario manda pra fora e o Telegram e de terceiro.
 
 ## Gold e drops por hora nas Estatisticas (2026-12-14, so leitura ao vivo)

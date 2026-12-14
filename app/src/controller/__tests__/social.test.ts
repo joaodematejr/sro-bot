@@ -139,7 +139,7 @@ test("amigo online: leitura ruim ou lista que veio vazia com a base cheia (jogo 
 });
 
 function msg(id: number, peer: string, self = false, text = "segredo do usuario"): ChatMessage {
-  return { id, from: self ? "xJoao" : peer, to: self ? peer : "xJoao", peerId: "1", peer, text, self, at: 0 };
+  return { id, from: self ? "Meu Char" : peer, to: self ? peer : "Meu Char", peerId: "1", peer, text, self, at: 0 };
 }
 
 test("mensagem privada: base na primeira leitura, avisa so as novas dos outros, agrupadas por remetente", () => {
@@ -197,7 +197,7 @@ test("avisos sociais: o Telegram tem grupo proprio, limite por amigo e por remet
   // Linhas de problema continuam como antes.
   assert.equal(alertFromLog("[treino] morreu (1/3).")?.kind, "morte");
   // Nenhuma linha leva o texto da mensagem nem travessao.
-  for (const l of [friendLogLine("Davi"), pmLogLine("Ana", 2)]) assert.ok(!/[–—]/.test(l) && !l.includes("segredo"));
+  for (const l of [friendLogLine("Davi"), pmLogLine("Ana", 2)]) assert.ok(!/[\u2013\u2014]/.test(l) && !l.includes("segredo"));
   // Entram no historico do app (eventos).
   assert.equal(eventFromLog(friendLogLine("Davi"))?.kind, "social");
   assert.equal(eventFromLog(pmLogLine("Ana", 2))?.kind, "social");
