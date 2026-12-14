@@ -1093,3 +1093,26 @@ listas do app e os botoes "Ler mochila" e "Ler armazem" funcionaram.
   `m_numOfPaidSlots` marcavam 0 no `OBJV` enquanto os getters deram 40 e 260, entao os getters provavelmente sao calculados e nao
   indicam carga); nao deu para testar com um login novo sem derrubar o jogo em uso. O painel avisa no resumo de 0
   itens.
+
+## Cura de veneno e queimadura no auto-play (2026-12-14, so leitura ao vivo)
+
+Pergunta do roadmap: o auto-play do jogo usa remedio de debuff? Achado: **o jogo tem o espaco, e o bot nao o vigiava.**
+
+- O enum `XOptionsDefine` (`ENUM XOptionsDefine`) tem, junto das opcoes do auto-play (4001..4042), **`StripEffectThreshold` = 4013**
+  e **`StripHamfulEffectItem` = 4038** (a grafia "Hamful" e do jogo): o espaco do item de "remover efeito nocivo", ao lado dos
+  espacos de pocao (HpHealItem1/2 4034/4035, MpHealItem1/2 4036/4037). Le com `XOptionsDocument GetValue:<id>`.
+- No char de teste (xJoao, Lv.88, auto-play ligado): `GetValue:4038` = 351002204, que o jogo traduz como "Special Universal Pill
+  (small)", descricao "Reduce duration of abnormal statuses." (`Localization Localize:"ItemList_ItemName_351002204"` e
+  `..._ItemDescription_...`), com 5619 unidades (`XBagDocument GetItemCount:351002204,0`); `GetValue:4013` = 5.
+- Antes, o bot lia so os 4 espacos de pocao (`readSupply`) e avisava quando HP ou MP acabavam. O espaco 4038 ficava de fora, e o
+  comentario de `ai.ts` o chamava de espaco de MP (errado). Agora `SUPPLY_SLOTS.strip = [4038]` entra na leitura de suprimentos
+  e o aviso "sem remedio de efeito nocivo" sai quando ha item configurado no espaco e o estoque chega a 0. Espaco vazio nao avisa
+  (o remedio e opcional no jogo).
+- **Sem prova ao vivo:** (1) que o auto-play de fato gasta o item quando aparece veneno ou queimadura (nenhum debuff apareceu
+  durante a sondagem, e provocar um seria agir no jogo); (2) o que `StripEffectThreshold` = 5 significa (numero de efeitos? %?);
+  (3) se o AutoBuy repoe esse item como repoe as pocoes; (4) se "efeito nocivo" cobre exatamente veneno e queimadura. O nome e a
+  descricao do item ("reduz a duracao de estados anormais") sustentam que cobre debuffs, nada alem disso. Para provar: ver
+  `BUFS` (aba Status, Buffs) com um debuff ativo e a contagem do item caindo.
+- Nao ha como saber o debuff ativo pelo engine hoje: o `BUFS` lista os buffs do char, mas os ids/chaves de veneno e queimadura
+  nao foram achados (a chave e `BuffList_BuffName_<id>_<nivel>`; sem enumerar a tabela de buffs nao ha como filtrar por tipo).
+  Por isso o bot nao aciona cura sozinho: so vigia o estoque do que o jogo ja usa.

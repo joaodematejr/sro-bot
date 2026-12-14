@@ -40,6 +40,9 @@ export const OPT = {
   HpHealItem2: 4035,
   MpHealItem1: 4036,
   MpHealItem2: 4037,
+  // Espaco do "remover efeito nocivo" do auto-play (enum XOptionsDefine
+  // StripHamfulEffectItem; o nome do jogo tem o erro de grafia). Limite: 4013.
+  StripHarmfulEffectItem: 4038,
   ReturnFarming: 4039,
   PriorBuffTarget: 4040,
 } as const;
@@ -947,7 +950,12 @@ export async function readGold(q: EngineQuery): Promise<number | undefined> {
 // o jogo leva o char pra zona segura do mapa (oasis do North Taklamakan) e para.
 // Liberar a mochila resolveu: o AutoBuy repos tudo sozinho.
 export const BAG_LOW_SLOTS = 3;
-export const SUPPLY_SLOTS = { hp: [OPT.HpHealItem1, OPT.HpHealItem2], mp: [OPT.MpHealItem1, OPT.MpHealItem2] };
+export const SUPPLY_SLOTS = {
+  hp: [OPT.HpHealItem1, OPT.HpHealItem2],
+  mp: [OPT.MpHealItem1, OPT.MpHealItem2],
+  // Remedio de efeito nocivo (veneno, queimadura): o jogo usa o item deste espaco.
+  strip: [OPT.StripHarmfulEffectItem],
+};
 
 export interface SupplyState {
   emptySlots?: number; // espacos livres na mochila
@@ -962,19 +970,29 @@ function outOf(s: SupplyState, ids: number[]): boolean {
   return items.every((it) => (s.stock[it] ?? 0) <= 0);
 }
 
+// O espaco do remedio e opcional no jogo: espaco vazio nao e falta (quem nao
+// configurou nao quer o remedio). So avisa quando ha item configurado e acabou.
+function outOfConfigured(s: SupplyState, ids: number[]): boolean {
+  return ids.some((id) => !!s.slots[id]) && outOf(s, ids);
+}
+
 export function supplyWarning(s: SupplyState): string | undefined {
   const out = [outOf(s, SUPPLY_SLOTS.hp) && "HP", outOf(s, SUPPLY_SLOTS.mp) && "MP"].filter(Boolean);
   const full = s.emptySlots !== undefined && s.emptySlots < BAG_LOW_SLOTS;
-  if (!out.length && !full) return undefined;
+  const noStrip = outOfConfigured(s, SUPPLY_SLOTS.strip);
+  if (!out.length && !full && !noStrip) return undefined;
   const parts: string[] = [];
   if (out.length) parts.push(`sem pocao de ${out.join(" e ")} nos espacos do auto-play`);
   if (full) parts.push(`mochila com ${s.emptySlots} espaco(s) livre(s)`);
-  return `${parts.join("; ")}: o AutoBuy ${full ? "nao consegue repor" : "precisa repor"}${out.length ? " e o jogo leva o char pra zona segura" : ""}. Libere a mochila.`;
+  const strip = "sem remedio de efeito nocivo (veneno, queimadura) no espaco do auto-play: o jogo nao cura sem ele. Reponha o item";
+  if (!out.length && !full) return `${strip}.`;
+  const base = `${parts.join("; ")}: o AutoBuy ${full ? "nao consegue repor" : "precisa repor"}${out.length ? " e o jogo leva o char pra zona segura" : ""}. Libere a mochila.`;
+  return noStrip ? `${base} Tambem ${strip}.` : base;
 }
 
 export async function readSupply(q: EngineQuery): Promise<SupplyState> {
   const e = await q("GETP", "XBagDocument GetEmptySlotCount");
-  const slots = await readOptions(q, [...SUPPLY_SLOTS.hp, ...SUPPLY_SLOTS.mp]);
+  const slots = await readOptions(q, [...SUPPLY_SLOTS.hp, ...SUPPLY_SLOTS.mp, ...SUPPLY_SLOTS.strip]);
   const stock: Record<number, number | undefined> = {};
   for (const it of new Set(Object.values(slots).filter((v): v is number => !!v))) {
     const r = await q("GETP", `XBagDocument GetItemCount:${it},0`);
