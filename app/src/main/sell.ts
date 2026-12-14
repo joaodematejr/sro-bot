@@ -2,6 +2,7 @@
 // lotes e vende; confere pelo numero de itens e pelo gold.
 
 import { PerAccount } from "../controller/accounts";
+import { SaleLedger } from "../controller/loot";
 import { accountOf } from "./accountfiles";
 import {
   BAG_CLOSE,
@@ -51,6 +52,13 @@ export function setSellGameFileReader(fn: (serial: string, name: string) => Prom
 // Por conta (porta do engine): o uid e da conta.
 const refusedByAccount = new PerAccount(() => new Set<string>());
 
+// Gold que as vendas do proprio bot somaram (por conta, desde que o app abriu) e se uma
+// venda esta em andamento. As Estatisticas descontam isso do gold por hora: venda de lixo
+// nao e drop (ver controller/loot).
+const sales = new PerAccount(() => new SaleLedger());
+export const soldGold = (port: number): number => sales.get(port).gold;
+export const sellingNow = (port: number): boolean => sales.get(port).active;
+
 // Descricao traduzida por item (cache: nao muda).
 const descCache = new Map<number, string>();
 async function description(q: Query, id: number): Promise<string> {
@@ -89,77 +97,86 @@ export async function sellJunk(q: Query, log: (m: string) => void, port: number)
   const count = async () => num(await q("GETP", "XBagDocument ItemBag Items get_Count")) ?? 0;
   const goldBefore = await gold();
   const itemsBefore = await count();
-  let sold = 0;
-  let refused = 0;
-  let skipped = 0;
-  let fails = 0;
-  let tries = 0;
-  for (let scan = 0; scan < SELL_MAX_SCANS && fails < SELL_MAX_FAILS && tries < SELL_MAX_PER_RUN; scan++) {
-    const bag = await bagIDs(q);
-    const candidates = sellOrder(bag, sellBatches(bag).flat());
-    let shifted = false;
-    for (const i of candidates) {
-      if (fails >= SELL_MAX_FAILS || tries >= SELL_MAX_PER_RUN) break;
-      const expected = bag[i].id as number;
-      if ((await q("OBJV", objvItemBody(i))).ok !== true || !readObjv) continue;
-      const dump = await readObjv();
-      // Mudou de lugar: rele a mochila em vez de mexer em outro item.
-      if (!sameItem(expected, itemFromObjv(dump))) {
-        shifted = true;
-        break;
-      }
-      const uid = uidFromObjv(dump);
-      if (!uid || refusedUids.has(uid)) continue;
-      tries++;
-      const total0 = num(await q("GETP", itemTotalBody(expected)));
-      await q("SKIL", CLEAR_SELL_LIST_BODY);
-      await sleep(300);
-      await q("SKIL", selectForSaleBody(uid));
-      // Pilha: janela de quantidade (pode demorar a abrir). Confirma o maximo.
-      let dlg = false;
-      for (let t = 0; t < 5 && !dlg; t++) {
-        await sleep(300);
-        dlg = (await q("SKIL", SELL_QTY_VISIBLE)).bool === true;
-        if (!dlg && num(await q("GETP", SELL_LIST_COUNT))) break; // avulso: ja entrou na lista
-      }
-      if (dlg) {
-        const max = num(await q("GETP", SELL_QTY_MAX)) ?? 0;
-        if (max > 0) await q("SKIL", sellQtyBody(max));
-        await sleep(300);
-        if (max > 0 && num(await q("GETP", SELL_QTY_NOW)) === max) await q("SKIL", SELL_QTY_OK);
-        else await q("SKIL", SELL_QTY_CLOSE);
-        await sleep(400);
-      }
-      const listCount = num(await q("GETP", SELL_LIST_COUNT));
-      const listId = listCount ? num(await q("GETP", SELL_LIST_ID)) : undefined;
-      if (!readyToSell(expected, listCount, listId)) {
-        // Nada (ou outra coisa) marcado: nao manda o pedido.
+  const sale = sales.get(port);
+  sale.begin(goldBefore);
+  const credit = async (): Promise<void> => sale.credit(num(await q("GETP", "XBagDocument GetItemCount:1,0")));
+  try {
+    let sold = 0;
+    let refused = 0;
+    let skipped = 0;
+    let fails = 0;
+    let tries = 0;
+    for (let scan = 0; scan < SELL_MAX_SCANS && fails < SELL_MAX_FAILS && tries < SELL_MAX_PER_RUN; scan++) {
+      const bag = await bagIDs(q);
+      const candidates = sellOrder(bag, sellBatches(bag).flat());
+      let shifted = false;
+      for (const i of candidates) {
+        if (fails >= SELL_MAX_FAILS || tries >= SELL_MAX_PER_RUN) break;
+        const expected = bag[i].id as number;
+        if ((await q("OBJV", objvItemBody(i))).ok !== true || !readObjv) continue;
+        const dump = await readObjv();
+        // Mudou de lugar: rele a mochila em vez de mexer em outro item.
+        if (!sameItem(expected, itemFromObjv(dump))) {
+          shifted = true;
+          break;
+        }
+        const uid = uidFromObjv(dump);
+        if (!uid || refusedUids.has(uid)) continue;
+        tries++;
+        const total0 = num(await q("GETP", itemTotalBody(expected)));
         await q("SKIL", CLEAR_SELL_LIST_BODY);
-        skipped++;
-        continue;
+        await sleep(300);
+        await q("SKIL", selectForSaleBody(uid));
+        // Pilha: janela de quantidade (pode demorar a abrir). Confirma o maximo.
+        let dlg = false;
+        for (let t = 0; t < 5 && !dlg; t++) {
+          await sleep(300);
+          dlg = (await q("SKIL", SELL_QTY_VISIBLE)).bool === true;
+          if (!dlg && num(await q("GETP", SELL_LIST_COUNT))) break; // avulso: ja entrou na lista
+        }
+        if (dlg) {
+          const max = num(await q("GETP", SELL_QTY_MAX)) ?? 0;
+          if (max > 0) await q("SKIL", sellQtyBody(max));
+          await sleep(300);
+          if (max > 0 && num(await q("GETP", SELL_QTY_NOW)) === max) await q("SKIL", SELL_QTY_OK);
+          else await q("SKIL", SELL_QTY_CLOSE);
+          await sleep(400);
+        }
+        const listCount = num(await q("GETP", SELL_LIST_COUNT));
+        const listId = listCount ? num(await q("GETP", SELL_LIST_ID)) : undefined;
+        if (!readyToSell(expected, listCount, listId)) {
+          // Nada (ou outra coisa) marcado: nao manda o pedido.
+          await q("SKIL", CLEAR_SELL_LIST_BODY);
+          skipped++;
+          continue;
+        }
+        await q("SKIL", SELL_BODY);
+        let ok = false;
+        for (let t = 0; t < 6 && !ok; t++) {
+          await sleep(400);
+          ok = soldByTotal(total0, num(await q("GETP", itemTotalBody(expected))));
+        }
+        if (ok) {
+          sold++;
+          fails = 0;
+          await credit();
+        } else {
+          refusedUids.add(uid);
+          refused++;
+          fails++;
+        }
       }
-      await q("SKIL", SELL_BODY);
-      let ok = false;
-      for (let t = 0; t < 6 && !ok; t++) {
-        await sleep(400);
-        ok = soldByTotal(total0, num(await q("GETP", itemTotalBody(expected))));
-      }
-      if (ok) {
-        sold++;
-        fails = 0;
-      } else {
-        refusedUids.add(uid);
-        refused++;
-        fails++;
-      }
+      if (!shifted) break;
     }
-    if (!shifted) break;
+    if ((await q("SKIL", SELL_QTY_VISIBLE)).bool === true) await q("SKIL", SELL_QTY_CLOSE);
+    await q("SKIL", CLEAR_SELL_LIST_BODY);
+    if ((await q("SKIL", BAG_VISIBLE)).bool === true) await q("SKIL", BAG_CLOSE);
+    const freed = Math.max(0, itemsBefore - (await count()));
+    if (sold || refused || skipped)
+      log(`venda do lixo: ${freed} espaco(s) liberado(s), ${sold} venda(s), ${refused} recusada(s), ${skipped} pulada(s), +${Math.max(0, (await gold()) - goldBefore).toLocaleString("pt-BR")} de gold.`);
+    return freed;
+  } finally {
+    await credit().catch(() => undefined);
+    sale.end();
   }
-  if ((await q("SKIL", SELL_QTY_VISIBLE)).bool === true) await q("SKIL", SELL_QTY_CLOSE);
-  await q("SKIL", CLEAR_SELL_LIST_BODY);
-  if ((await q("SKIL", BAG_VISIBLE)).bool === true) await q("SKIL", BAG_CLOSE);
-  const freed = Math.max(0, itemsBefore - (await count()));
-  if (sold || refused || skipped)
-    log(`venda do lixo: ${freed} espaco(s) liberado(s), ${sold} venda(s), ${refused} recusada(s), ${skipped} pulada(s), +${Math.max(0, (await gold()) - goldBefore).toLocaleString("pt-BR")} de gold.`);
-  return freed;
 }

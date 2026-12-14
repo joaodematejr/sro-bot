@@ -1145,3 +1145,34 @@ Mapeado com `FIND Friend`, `OBJV` e `GETP` no engine ja injetado (char xJoao, Lv
 - **SEM PROVA AO VIVO:** o aviso com uma mensagem RECEBIDA (`isSelfSender` false no canal 3). O caminho e o mesmo do chat do
   painel, so que o aviso exige `self` false e `id` novo. Pra provar: mandar um sussurro pro xJoao de outro char.
 - O aviso nao leva o texto da mensagem: o log vira diagnostico que o usuario manda pra fora e o Telegram e de terceiro.
+
+## Gold e drops por hora nas Estatisticas (2026-12-14, so leitura ao vivo)
+
+Nada de engine novo: o painel mede com leituras que o app ja fazia.
+
+- **Gold:** `XBagDocument GetItemCount:1,0` (item virtual 1). Lido ao vivo: 256.816.397 (29 ms). 0 ou negativo com gold antes e
+  leitura de jogo recarregando, nao valor.
+- **Total por item: `XBagDocument GetItemCount:<id>,0`.** Conferido ao vivo contra a soma de `itemCount` de todos os espacos da
+  mochila (271 espacos, 244 ids diferentes): **0 diferencas em 244**. Ou seja, o `GetItemCount` soma os presos e os nao presos do
+  `ItemBag` e nao conta o equipado nem o armazem. A varredura dos espacos (`get_Item:<i> itemID`) so serve pra descobrir QUAIS
+  ids existem; o total vem do `GetItemCount`, que e um valor so e nao depende da ordem dos espacos (a caca e a venda reordenam
+  a mochila no meio de uma leitura espaco a espaco, e isso fabricaria drop falso).
+- **Custo:** gold sozinho 29 ms; mochila inteira (271 itemID + 244 totais, lotes de 4 conexoes) 4,3 s. O app le o gold a cada
+  30 s e a mochila a cada 3 min, e nao le nada com o bot parado, o jogo fechado ou o char fora de mundo.
+- **O que NAO conta como drop** (por que o delta bruto da mochila engana):
+  - queda de quantidade (venda, uso de pocao): so aumento conta;
+  - os itens dos espacos de pocao e de remedio do auto-play (`XOptionsDocument GetValue:4034..4038`; no char de teste
+    351002105, 351002115, 351002107, 351002115 e 351002204): a reposicao do AutoBuy sobe a pocao e nao e drop;
+  - o gold da venda de lixo do proprio bot (`main/sell.ts` credita o gold a cada venda; a venda em andamento pausa a medicao);
+  - qualquer rodada em que uma atividade (Guild, Torre, Continental, Firm, Sekhmet, Guild Boss, Horse Racing), o login ou o
+    vigia estava ativo: so renova a base, porque o premio ou o gasto da atividade nao e farm;
+  - leitura da mochila que nao fechou (espaco ilegivel, total que falhou, mais de 500 espacos): descarta a base de itens.
+- **Limites conhecidos (sem como separar so por leitura):** venda ou deposito feitos na mao no jogo (a venda na mao entra como
+  gold ganho); item tirado do armazem ou desequipado (a peca equipada que volta pra mochila) conta como drop; item que o char
+  pegou e vendeu dentro dos mesmos 3 min some do saldo; um id que nunca apareceu na base e chega ja com uma pilha (varredura que
+  perdeu o espaco) conta a pilha inteira como drop uma vez.
+- **Janela ao vivo (so leitura, bot cacando, 6 leituras da mochila em 5,5 min, o codigo real do app):** gold 256.816.895 ->
+  256.813.895, com ganho 6.120 e gasto 9.120 (saldo -3.000: a caca gasta mais em pocao que rende em gold); drops 12 unidades em
+  5 ids (5136 x3, 5152 x4, 410000109 x2, 410000111 x2, 351002110 x1), cada subida de 1 a 2 unidades por leitura, nenhuma queda
+  virou drop. **Nao provado ao vivo:** o desconto da venda do lixo (`main/sell.ts`) rodando de verdade (so em teste com
+  engine falso) e o painel desenhado (a janela do app nao foi aberta; o usuario ja tem o app instalado rodando).

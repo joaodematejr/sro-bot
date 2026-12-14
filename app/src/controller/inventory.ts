@@ -288,6 +288,14 @@ export class InventoryService {
     return job;
   }
 
+  // Nomes traduzidos de uma lista de ids (cache da conta, o mesmo da lista da mochila).
+  async namesOf(port: number, ids: number[]): Promise<Record<number, string>> {
+    const cache = this.names.get(port);
+    const out: Record<number, string> = {};
+    for (const id of ids) out[id] = await itemName((tag, body) => this.send(port, tag, body), id, cache);
+    return out;
+  }
+
   // Esquece os nomes da conta: a troca de jogo (Global/Europa) na mesma porta muda o
   // cliente (idioma), entao o que foi lido antes nao vale mais.
   forget(port: number): void {

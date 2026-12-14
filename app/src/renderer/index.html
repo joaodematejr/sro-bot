@@ -234,11 +234,26 @@
                   <div><div class="stat-label">Amostras</div><div id="s-samples" class="stat-value">-</div></div>
                   <div><div class="stat-label">Abates</div><div id="s-kills" class="stat-value">-</div></div>
                   <div><div class="stat-label">Abates / hora</div><div id="s-killrate" class="stat-value">-</div></div>
+                  <div><div class="stat-label" title="ganho menos gasto (poção, compras), sem o gold das vendas de lixo do bot">Gold / hora (saldo)</div><div id="s-goldrate" class="stat-value">-</div></div>
+                  <div><div class="stat-label">Gold ganho</div><div id="s-goldgain" class="stat-value">-</div></div>
+                  <div><div class="stat-label">Gold gasto</div><div id="s-goldspent" class="stat-value">-</div></div>
+                  <div><div class="stat-label" title="unidades que subiram na mochila, fora poção e remédio do auto-play">Drops / hora</div><div id="s-droprate" class="stat-value">-</div></div>
+                  <div><div class="stat-label">Drops (unidades)</div><div id="s-drops" class="stat-value">-</div></div>
                   <div><div class="stat-label">Mortes</div><div id="s-deaths" class="stat-value">-</div></div>
                   <div><div class="stat-label">Tempo em combate</div><div id="s-combat" class="stat-value">-</div></div>
                   <div><div class="stat-label">HP</div><div id="s-hp" class="stat-value">-</div></div>
                   <div><div class="stat-label">MP</div><div id="s-mp" class="stat-value">-</div></div>
                 </div>
+              </div>
+
+              <div class="panel p-4 space-y-2">
+                <div class="text-sm font-medium text-gray-100">Drops por item <span class="text-xs text-muted font-normal">(o que subiu na mochila desde o Zerar)</span></div>
+                <div class="text-xs text-muted">lê só o gold e a mochila (30 s e 3 min). Não conta poção e remédio do auto-play, venda de lixo do bot nem o que uma atividade deu. Venda ou depósito feitos na mão no jogo não aparecem como tal: item tirado do armazém conta como drop</div>
+                <div id="s-drop-empty" class="text-xs text-muted">sem drops lidos ainda (a primeira leitura só marca a base; precisa do bot rodando)</div>
+                <table class="w-full text-xs">
+                  <thead><tr class="text-muted text-left"><th class="py-1 pr-2">Item</th><th class="pr-2 text-right">Unidades</th><th class="text-right">Por hora</th></tr></thead>
+                  <tbody id="s-drop-rows"></tbody>
+                </table>
               </div>
             </div>
 
