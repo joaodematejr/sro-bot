@@ -92,7 +92,7 @@ export async function aiSnapshot(host: string, port: number, app: AppInfo, route
   if (!p.ok) return { ...snap, char: undefined };
   snap.char = charSummary(p as unknown as Record<string, unknown>);
   snap.gold = await int("XBagDocument GetItemCount:1,0");
-  // Pocoes dos espacos do Recover (4034/4035 HP, 4036/4037/4038 MP) e quantas restam.
+  // Itens dos espacos do Recover (4034/4035 HP, 4036/4037 MP, 4038 remedio de efeito nocivo) e quantas restam.
   const potions: Record<string, number> = {};
   for (const opt of [4034, 4035, 4036, 4037, 4038]) {
     const id = await int(`XOptionsDocument GetValue:${opt}`);

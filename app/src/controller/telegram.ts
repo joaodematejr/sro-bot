@@ -3,7 +3,7 @@
 // acha o chat pelo getUpdates. Os avisos saem das linhas do log, as mesmas que
 // ja viram evento do historico.
 
-export type AlertGroup = "problem" | "done";
+export type AlertGroup = "problem" | "done" | "social";
 
 export interface TelegramAlert {
   kind: string;
@@ -12,8 +12,10 @@ export interface TelegramAlert {
 }
 
 // Linha do log que vira aviso. "problem" = algo pede atencao; "done" = atividade
-// terminou.
-const ALERT_RULES: [string, AlertGroup, RegExp][] = [
+// terminou; "social" = amigo online e mensagem privada. O 4o item (opcional) faz o
+// kind depender do texto: o limite de repeticao vale por amigo e por remetente, nao
+// pro grupo todo.
+const ALERT_RULES: [string, AlertGroup, RegExp, ((m: RegExpMatchArray) => string)?][] = [
   ["morte", "problem", /\bmorreu \(/],
   ["queda", "problem", /conexao com o servidor caiu|jogo congelado/],
   ["reabrir", "problem", /^falha ao reabrir/],
@@ -23,11 +25,16 @@ const ALERT_RULES: [string, AlertGroup, RegExp][] = [
   ["unico", "problem", /^Unico por perto/],
   ["treino", "done", /^treino concluido/],
   ["continental", "done", /\[continental\] concluido/],
+  ["amigo", "social", /^\[amigos\] (.+) entrou online\.$/, (m) => `amigo:${m[1]}`],
+  ["pm", "social", /^\[chat\] mensagem privada de (.+): \d+ nova\(s\)\.$/, (m) => `pm:${m[1]}`],
 ];
 
 export function alertFromLog(line: string): TelegramAlert | undefined {
   const text = line.replace(/^\[\d\d:\d\d:\d\d\]\s*/, "").trim();
-  for (const [kind, group, re] of ALERT_RULES) if (re.test(text)) return { kind, group, text: text.slice(0, 300) };
+  for (const [kind, group, re, key] of ALERT_RULES) {
+    const m = text.match(re);
+    if (m) return { kind: key ? key(m) : kind, group, text: text.slice(0, 300) };
+  }
   return undefined;
 }
 

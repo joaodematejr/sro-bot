@@ -44,6 +44,7 @@ import {
   LEAVE_AFTER_MS,
   STUCK_LEAVE_MS,
   STUCK_RESET_MS,
+  SUPPLY_SLOTS,
   supplyWarning,
   trackTrain,
   type TrainSnapshot,
@@ -527,6 +528,30 @@ test("suprimentos (Heroi 08:25): pocao de MP zerada nos dois espacos e mochila c
   // Leitura falhou (estoque desconhecido) ou espaco vazio: nao inventa aviso.
   assert.equal(supplyWarning({ emptySlots: 10, slots, stock: {} }), undefined);
   assert.equal(supplyWarning({ emptySlots: undefined, slots: {}, stock: {} }), undefined);
+});
+
+// Item 2 do painel (2026-12-14): o auto-play do jogo tem o espaco "remover efeito nocivo"
+// (StripHamfulEffectItem 4038, "Special Universal Pill (small)" no char de teste, 5619 un.).
+// O bot passou a vigiar o estoque dele como vigia as pocoes.
+test("remedio de efeito nocivo (veneno, queimadura): avisa so quando ha item no espaco e o estoque acabou", () => {
+  const slots = { 4034: 351002102, 4035: 351002111, 4036: 351002107, 4037: 351002111, 4038: 351002204 };
+  const stock = { 351002102: 50, 351002107: 17, 351002111: 138 };
+  assert.equal(OPT.StripHarmfulEffectItem, 4038);
+  assert.deepEqual(SUPPLY_SLOTS.strip, [4038]);
+  // Com estoque: sem aviso.
+  assert.equal(supplyWarning({ emptySlots: 39, slots, stock: { ...stock, 351002204: 5619 } }), undefined);
+  // Acabou: avisa so do remedio, sem falar de AutoBuy nem de zona segura.
+  const w = supplyWarning({ emptySlots: 39, slots, stock: { ...stock, 351002204: 0 } }) ?? "";
+  assert.match(w, /^sem remedio de efeito nocivo \(veneno, queimadura\)/);
+  assert.doesNotMatch(w, /AutoBuy|zona segura/);
+  // Espaco vazio (quem nao quer o remedio) e leitura de estoque que falhou: nao inventa aviso.
+  assert.equal(supplyWarning({ emptySlots: 39, slots: { ...slots, 4038: 0 }, stock }), undefined);
+  assert.equal(supplyWarning({ emptySlots: 39, slots: { ...slots, 4038: undefined }, stock }), undefined);
+  assert.equal(supplyWarning({ emptySlots: 39, slots, stock }), undefined); // estoque do remedio desconhecido
+  // Junto com mochila cheia: o aviso antigo vem inteiro e o do remedio so se soma.
+  const both = supplyWarning({ emptySlots: 1, slots, stock: { ...stock, 351002204: 0 } }) ?? "";
+  assert.match(both, /^mochila com 1 espaco/);
+  assert.match(both, /Tambem sem remedio de efeito nocivo/);
 });
 
 test("nascimento da IA (oasis 2026-11-07): o corpo fixa o _born_pos no lugar atual pelo callp", () => {

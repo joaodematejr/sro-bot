@@ -13,6 +13,10 @@ export function readInventoryFor(port: number, kind: unknown): Promise<Inventory
   return service.read(port, kind);
 }
 
+export function nameInventoryItems(port: number, ids: number[]): Promise<Record<number, string>> {
+  return service.namesOf(port, ids);
+}
+
 // A troca de jogo (Global/Europa) na mesma porta invalida o cache de nomes (idioma).
 export function forgetInventory(port: number): void {
   service.forget(port);

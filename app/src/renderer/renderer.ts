@@ -8,6 +8,20 @@ import { type Rage, ragePct, rageText } from "../controller/berserk";
 import { parseNames } from "../controller/party";
 import type { BuffTarget } from "../controller/team";
 import { bagLevel, bagStep, bagText, type BagWatch } from "../controller/bag";
+import { dropRows, LOOT_BAG_EVERY_MS, LOOT_GOLD_EVERY_MS, lootRates, lootStep, type LootStats, newLoot } from "../controller/loot";
+import {
+  type FriendsRead,
+  type FriendWatch,
+  friendLogLine,
+  friendsSummary,
+  friendStep,
+  newFriendWatch,
+  newPmWatch,
+  PM_CHANNEL,
+  pmLogLine,
+  type PmWatch,
+  pmStep,
+} from "../controller/social";
 import { filterItems, type InventoryKind, type InventoryResult, inventorySummary } from "../controller/inventory";
 import { dueDailies, gameDay } from "../controller/daily";
 import { EVENT_GATE_MAX_MS, type EventGate, eventHolding, nextEventGate, NO_EVENT } from "../controller/eventgate";
@@ -74,6 +88,7 @@ interface TgSettings {
   enabled: boolean;
   problems: boolean;
   done: boolean;
+  social: boolean;
   chatId?: number;
   chatName?: string;
 }
@@ -159,6 +174,17 @@ declare global {
       credGet: () => Promise<{ has: boolean }>;
       bag: () => Promise<{ empty?: number; used?: number }>;
       inventory: (kind: InventoryKind) => Promise<InventoryResult>;
+      friends: () => Promise<FriendsRead>;
+      loot: (withBag: boolean, knownIds: number[]) => Promise<{
+        gold?: number;
+        counts?: Record<number, number>;
+        incomplete?: boolean;
+        erro?: string;
+        sold: number;
+        selling: boolean;
+        potions: number[];
+      }>;
+      itemNames: (ids: number[]) => Promise<Record<number, string>>;
       credSet: (id: string, pwd: string) => Promise<{ ok: boolean; erro?: string; has: boolean }>;
       tgGet: () => Promise<TgState>;
       tgSet: (s: Partial<TgSettings>, token?: string) => Promise<TgState>;
@@ -3022,6 +3048,63 @@ async function checkBag(): Promise<void> {
   }
 }
 
+// ---- Amigo online e mensagem privada (so leitura; ver controller/social) ----
+
+let friendWatch: FriendWatch = newFriendWatch();
+let pmWatch: PmWatch = newPmWatch();
+let socialBusy = false;
+
+// Selo no topo (fica ate o clique), notificacao do Windows e a linha do log, que e o que
+// o Telegram e o historico leem. Nada do texto da mensagem sai daqui.
+function socialAlert(pillId: string, text: string, notifyTitle: string, logLine: string): void {
+  const pill = $(pillId);
+  pill.textContent = text;
+  pill.title = `${text} (clique pra limpar)`;
+  pill.classList.remove("hidden");
+  log(logLine);
+  try {
+    new Notification(notifyTitle, { body: text });
+  } catch {
+    /* sem notificacao do sistema: ficam o selo e o log */
+  }
+}
+
+async function checkFriends(): Promise<void> {
+  const r = await window.sro.friends();
+  $("soc-friends").textContent = friendsSummary(r, Date.now());
+  const step = friendStep(friendWatch, r, Date.now());
+  friendWatch = step.watch;
+  for (const name of step.entered) socialAlert("friend-alert", `amigo online: ${name}`, "SRO Bot: amigo online", friendLogLine(name));
+}
+
+async function checkPrivate(): Promise<void> {
+  const msgs = await window.sro.chat(PM_CHANNEL, pmWatch.lastId ?? -1);
+  const step = pmStep(pmWatch, msgs, Date.now());
+  pmWatch = step.watch;
+  $("soc-pm").textContent = msgs === null ? "sem leitura" : `lido às ${new Date().toLocaleTimeString("pt-BR")}`;
+  for (const f of step.fresh) socialAlert("pm-alert", `mensagem privada de ${f.peer}`, "SRO Bot: mensagem privada", pmLogLine(f.peer, f.count));
+}
+
+// Um por vez: o jogo fechado, o char fora de mundo ou o login em curso zeram as bases
+// (a lista do cliente recarrega, e a primeira leitura depois so grava a base).
+async function socialTick(readFriendsNow: boolean): Promise<void> {
+  if (socialBusy) return;
+  if (!polling || !gameOpen || watchdogBusy || loggingIn || outOfWorldSince !== 0) {
+    if (!gameOpen || outOfWorldSince !== 0) {
+      friendWatch = newFriendWatch();
+      pmWatch = newPmWatch();
+    }
+    return;
+  }
+  socialBusy = true;
+  try {
+    await checkPrivate().catch(() => undefined);
+    if (readFriendsNow) await checkFriends().catch(() => undefined);
+  } finally {
+    socialBusy = false;
+  }
+}
+
 // ---- Lista da mochila e do armazem (so leitura) ----
 
 let invLast: InventoryResult | undefined;
@@ -3146,6 +3229,7 @@ function showTg(st: TgState, msg?: string): void {
   ($("tg-enabled") as HTMLInputElement).checked = s.enabled;
   ($("tg-problems") as HTMLInputElement).checked = s.problems;
   ($("tg-done") as HTMLInputElement).checked = s.done;
+  ($("tg-social") as HTMLInputElement).checked = s.social;
   const linked = s.chatId !== undefined;
   ($("btn-tg-test") as HTMLButtonElement).disabled = !linked;
   ($("btn-tg-link") as HTMLButtonElement).disabled = !st.hasToken;
@@ -3175,7 +3259,7 @@ async function wireTelegram(): Promise<void> {
     const r = await window.sro.tgSet({}, "");
     showTg(r, r.ok ? "token apagado." : "nao apagou: " + (r.erro ?? "erro"));
   });
-  for (const [id, key] of [["tg-enabled", "enabled"], ["tg-problems", "problems"], ["tg-done", "done"]] as const) {
+  for (const [id, key] of [["tg-enabled", "enabled"], ["tg-problems", "problems"], ["tg-done", "done"], ["tg-social", "social"]] as const) {
     $(id).addEventListener("change", async () => showTg(await window.sro.tgSet({ [key]: ($(id) as HTMLInputElement).checked })));
   }
   showTg(await window.sro.tgGet());
@@ -3301,6 +3385,7 @@ interface Stats {
   combatMs: number;
   lastTime: number;
   cur?: PlayerState;
+  loot: LootStats; // gold e drops (controller/loot)
 }
 let stats: Stats | null = null;
 
@@ -3319,7 +3404,9 @@ function resetStats(): void {
     lastDead: false,
     combatMs: 0,
     lastTime: 0,
+    loot: newLoot(),
   };
+  lootBagAt = 0;
   renderStats();
 }
 
@@ -3378,6 +3465,60 @@ function fmtDur(ms: number): string {
   return h > 0 ? `${h}h ${m}m` : m > 0 ? `${m}m ${sec}s` : `${sec}s`;
 }
 
+// ---- Gold e drops por hora (so leitura; ver controller/loot) ----
+
+let lootBagAt = 0; // ultima leitura da mochila (0 = ainda nao leu depois do Zerar)
+let lootBusy = false;
+const dropNames = new Map<number, string>();
+
+// Tabela dos itens que mais subiram. Nome do jogo so por textContent.
+function renderDropRows(loot: LootStats, hours: number): void {
+  const rows = dropRows(loot, dropNames, hours);
+  const body = $("s-drop-rows");
+  body.replaceChildren();
+  for (const r of rows) {
+    const tr = document.createElement("tr");
+    tr.className = "border-t border-line";
+    [`${r.name} (${r.id})`, r.units.toLocaleString("pt-BR"), `${r.perHour.toLocaleString("pt-BR")}/h`].forEach((text, i) => {
+      const td = document.createElement("td");
+      td.className = i === 0 ? "py-1 pr-2" : "py-1 pr-2 text-right font-mono";
+      td.textContent = text;
+      tr.appendChild(td);
+    });
+    body.appendChild(tr);
+  }
+  $("s-drop-empty").classList.toggle("hidden", rows.length > 0);
+}
+
+// Uma rodada de gold (a cada 30 s) e, de 3 em 3 min, da mochila. Uma por vez. Sem bot
+// rodando, jogo fechado ou char fora de mundo nao le; atividade, login, vigia e venda do
+// bot so renovam a base (o que elas dao ou gastam nao e drop nem farm).
+async function lootTick(): Promise<void> {
+  if (lootBusy || !polling || !gameOpen || outOfWorldSince !== 0) return;
+  if (!stats) resetStats();
+  const s = stats!;
+  const withBag = Date.now() - lootBagAt >= LOOT_BAG_EVERY_MS;
+  lootBusy = true;
+  try {
+    const known = Object.keys(s.loot.last?.counts ?? {}).map(Number);
+    const r = await window.sro.loot(withBag, known);
+    if (stats !== s) return; // "Zerar" no meio da leitura: essa rodada era da sessao antiga
+    const paused = activitiesRunning || contBusy || gbBusy || swBusy || hrBusy || watchdogBusy || loggingIn || r.selling;
+    s.loot = lootStep(s.loot, { gold: r.gold, sold: r.sold, counts: r.counts, incomplete: r.incomplete, potions: r.potions, paused });
+    if (withBag) lootBagAt = Date.now();
+    const missing = Object.keys(s.loot.drops).map(Number).filter((id) => !dropNames.has(id)).slice(0, 20);
+    if (missing.length) {
+      const nm: Record<number, string> = await window.sro.itemNames(missing).catch(() => ({}));
+      for (const id of missing) if (typeof nm[id] === "string" && nm[id]) dropNames.set(id, nm[id]);
+    }
+    renderStats();
+  } catch {
+    /* leitura falhou: tenta na proxima rodada */
+  } finally {
+    lootBusy = false;
+  }
+}
+
 function renderStats(): void {
   if (!stats) {
     return;
@@ -3402,6 +3543,14 @@ function renderStats(): void {
   // Engine sem contador de abates (antes do hook com o Killer): "-".
   $("s-kills").textContent = s.lastKills === undefined ? "-" : String(s.kills);
   $("s-killrate").textContent = s.lastKills === undefined || upH <= 0 ? "-" : `${Math.round(s.kills / upH)}/h`;
+  const lr = lootRates(s.loot, upH);
+  const fmtSigned = (n: number) => (n > 0 ? "+" : "") + n.toLocaleString("pt-BR");
+  $("s-goldrate").textContent = s.loot.last?.gold === undefined ? "-" : `${fmtSigned(lr.goldPerHour)}/h`;
+  $("s-goldgain").textContent = s.loot.last?.gold === undefined ? "-" : s.loot.goldGained.toLocaleString("pt-BR");
+  $("s-goldspent").textContent = s.loot.last?.gold === undefined ? "-" : s.loot.goldSpent.toLocaleString("pt-BR");
+  $("s-droprate").textContent = s.loot.last?.counts === undefined ? "-" : `${lr.dropsPerHour.toLocaleString("pt-BR")}/h`;
+  $("s-drops").textContent = s.loot.last?.counts === undefined ? "-" : lr.dropUnits.toLocaleString("pt-BR");
+  renderDropRows(s.loot, upH);
   $("s-deaths").textContent = String(s.deaths);
   $("s-combat").textContent = s.combatMs > 0 ? fmtDur(s.combatMs) : "0s";
   $("s-hp").textContent = s.cur?.maxHp ? `${s.cur.hp}/${s.cur.maxHp}` : "-";
@@ -3749,6 +3898,12 @@ function wire(): void {
   window.setInterval(() => void maybeRunSekhmet().catch((e) => log(`Sekhmet War: checagem falhou: ${String(e)}`)), GB_CHECK_MS);
   window.setInterval(() => void maybeRunHorseRace().catch((e) => log(`Horse Racing: checagem falhou: ${String(e)}`)), GB_CHECK_MS);
   window.setInterval(() => void checkTimedEvents().catch(() => undefined), GB_CHECK_MS);
+  // Gold e drops por hora das Estatisticas.
+  window.setInterval(() => void lootTick(), LOOT_GOLD_EVERY_MS);
+  // Amigo online e mensagem privada: o privado a cada 15 s, os amigos a cada 30 s.
+  let socialN = 0;
+  window.setInterval(() => void socialTick(socialN++ % 2 === 0), 15 * 1000);
+  for (const id of ["pm-alert", "friend-alert"]) $(id).addEventListener("click", () => $(id).classList.add("hidden"));
   // Mochila: confere a cada 2 min com o bot rodando e o char em mundo.
   window.setInterval(() => {
     if (polling && !watchdogBusy && !loggingIn && outOfWorldSince === 0) void checkBag().catch(() => undefined);

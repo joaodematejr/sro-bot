@@ -103,7 +103,7 @@ const EVENT_RULES: [string, RegExp][] = [
   ["morte", /\bmorreu \(/],
   ["queda", /conexao com o servidor caiu|jogo congelado|cliente travado/],
   ["preso", /desligar e religar a caca|mesmo religando a caca/],
-  ["suprimentos", /sem pocao de|mochila com \d+ espaco|suprimentos ok|Mochila (cheia|enchendo)/],
+  ["suprimentos", /sem pocao de|sem remedio de|mochila com \d+ espaco|suprimentos ok|Mochila (cheia|enchendo)/],
   ["outro aparelho", /entrou em outro aparelho/],
   ["ponto", /chegou no ponto|indo pro ponto \d|HP caiu a/],
   ["time", /entrou no time|no time: \d|sozinho no time|nao aceitou/],
@@ -113,6 +113,7 @@ const EVENT_RULES: [string, RegExp][] = [
   ["exp atividade", /^\[exp\] /],
   ["skills", /(^|\] )(maestrias|skills): /],
   ["venda", /venda do lixo: \d+ espaco/],
+  ["social", /^\[amigos\] .+ entrou online\.$|^\[chat\] mensagem privada de /],
   ["buff", /(Exp Booster|pergaminho de dano|VIP STR\/INT)( ativado|: .* nao foi usado)/],
 ];
 

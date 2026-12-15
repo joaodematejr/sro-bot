@@ -68,7 +68,7 @@ export const itemFieldBody = (source: string, index: number, field: string) =>
 export const nameBody = (id: number) => `Localization Localize:"ItemList_ItemName_${Math.floor(id)}"`;
 
 // GETP que nunca rejeita: q rejeitada vira leitura falha, como o resolve {ok:false} do engine.
-async function read(q: Query, body: string): Promise<Record<string, unknown>> {
+export async function read(q: Query, body: string): Promise<Record<string, unknown>> {
   try {
     return await q("GETP", body);
   } catch (e) {
@@ -286,6 +286,14 @@ export class InventoryService {
     const job = readInventory((tag, body) => this.send(port, tag, body), kind, this.names.get(port)).finally(() => this.busy.delete(key));
     this.busy.set(key, job);
     return job;
+  }
+
+  // Nomes traduzidos de uma lista de ids (cache da conta, o mesmo da lista da mochila).
+  async namesOf(port: number, ids: number[]): Promise<Record<number, string>> {
+    const cache = this.names.get(port);
+    const out: Record<number, string> = {};
+    for (const id of ids) out[id] = await itemName((tag, body) => this.send(port, tag, body), id, cache);
+    return out;
   }
 
   // Esquece os nomes da conta: a troca de jogo (Global/Europa) na mesma porta muda o

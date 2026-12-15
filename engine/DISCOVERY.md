@@ -1093,3 +1093,86 @@ listas do app e os botoes "Ler mochila" e "Ler armazem" funcionaram.
   `m_numOfPaidSlots` marcavam 0 no `OBJV` enquanto os getters deram 40 e 260, entao os getters provavelmente sao calculados e nao
   indicam carga); nao deu para testar com um login novo sem derrubar o jogo em uso. O painel avisa no resumo de 0
   itens.
+
+## Cura de veneno e queimadura no auto-play (2026-12-14, so leitura ao vivo)
+
+Pergunta do roadmap: o auto-play do jogo usa remedio de debuff? Achado: **o jogo tem o espaco, e o bot nao o vigiava.**
+
+- O enum `XOptionsDefine` (`ENUM XOptionsDefine`) tem, junto das opcoes do auto-play (4001..4042), **`StripEffectThreshold` = 4013**
+  e **`StripHamfulEffectItem` = 4038** (a grafia "Hamful" e do jogo): o espaco do item de "remover efeito nocivo", ao lado dos
+  espacos de pocao (HpHealItem1/2 4034/4035, MpHealItem1/2 4036/4037). Le com `XOptionsDocument GetValue:<id>`.
+- No char de teste (char principal, Lv.88, auto-play ligado): `GetValue:4038` = 351002204, que o jogo traduz como "Special Universal Pill
+  (small)", descricao "Reduce duration of abnormal statuses." (`Localization Localize:"ItemList_ItemName_351002204"` e
+  `..._ItemDescription_...`), com 5619 unidades (`XBagDocument GetItemCount:351002204,0`); `GetValue:4013` = 5.
+- Antes, o bot lia so os 4 espacos de pocao (`readSupply`) e avisava quando HP ou MP acabavam. O espaco 4038 ficava de fora, e o
+  comentario de `ai.ts` o chamava de espaco de MP (errado). Agora `SUPPLY_SLOTS.strip = [4038]` entra na leitura de suprimentos
+  e o aviso "sem remedio de efeito nocivo" sai quando ha item configurado no espaco e o estoque chega a 0. Espaco vazio nao avisa
+  (o remedio e opcional no jogo).
+- **Sem prova ao vivo:** (1) que o auto-play de fato gasta o item quando aparece veneno ou queimadura (nenhum debuff apareceu
+  durante a sondagem, e provocar um seria agir no jogo); (2) o que `StripEffectThreshold` = 5 significa (numero de efeitos? %?);
+  (3) se o AutoBuy repoe esse item como repoe as pocoes; (4) se "efeito nocivo" cobre exatamente veneno e queimadura. O nome e a
+  descricao do item ("reduz a duracao de estados anormais") sustentam que cobre debuffs, nada alem disso. Para provar: ver
+  `BUFS` (aba Status, Buffs) com um debuff ativo e a contagem do item caindo.
+- Nao ha como saber o debuff ativo pelo engine hoje: o `BUFS` lista os buffs do char, mas os ids/chaves de veneno e queimadura
+  nao foram achados (a chave e `BuffList_BuffName_<id>_<nivel>`; sem enumerar a tabela de buffs nao ha como filtrar por tipo).
+  Por isso o bot nao aciona cura sozinho: so vigia o estoque do que o jogo ja usa.
+
+## Avisos de amigo online e mensagem privada (2026-12-14, so leitura ao vivo)
+
+Mapeado com `FIND Friend`, `OBJV` e `GETP` no engine ja injetado (char principal, Lv.88, sem agir no jogo).
+
+- **`XFriendsDocument` nao guarda a lista de amigos.** `OBJV` mostra so `m_listPlatFriendsRank` e `m_selfPlatRank` (amigos da
+  plataforma, tipo QQ, nulos aqui), `_FriendsVipInfo`, `syncFriendsData` (0), `entertimer` e `lastRequestAll` (hora unix do
+  ultimo `ReqFriendsInfo`, 1797279579 = hoje). `get_FriendsTabCount` = 9 e `GetFriendsTabItemByIndex:<i>` devolvem as ABAS da
+  tela de amigos (`RowData`: `TabID`, `TabName`, `NumLimit` 200), nao amigos. O roadmap apontava este documento: nao e ele.
+- **A lista que o cliente usa fica no `XChatDocument`:** `XChatDocument ChatFriendList` (`List<ChatFriendData>` em 0x68). Cada
+  `ChatFriendData` tem `get_isOnline` (bool), `get_friendData` (`KKSG.Friend2Client`: `get_name`, `get_roleid`, `get_level`,
+  `get_lastlogin`, `get_guildname`...) e `get_degreelevel`. Os nomes dos getters vieram do `FIND`; o caminho
+  `ChatFriendList get_Item:<i> get_isOnline` e `... get_friendData get_name` e o que o app le.
+- **SEM PROVA AO VIVO:** nesta conta `XChatDocument ChatFriendList get_Count` = 0, e `XFriendsView friendData`,
+  `blockFriendData`, `applyData` e `sentData` tambem 0 (a `XFriendsView` e a tela, `m_bLoaded` = 0). Nao sei se o char nao tem
+  amigos ou se a lista so enche com a tela de amigos aberta (o jogo pede com `ReqFriendsInfo`, uma chamada de rede que nao fiz:
+  seria agir no jogo). Por isso os getters dos itens (`get_isOnline`, `get_friendData get_name`) nunca foram lidos num objeto
+  real; o parser e os testes usam o formato dos nomes do `FIND`. Pra provar: um amigo na lista do jogo e ele entrando online.
+  O painel mostra "Amigos: N online de M" pra conferir com a tela do jogo e, com M = 0, avisa que a lista pode estar vazia.
+- **Convencao do GETP confirmada:** o `bool` e confiavel e o `int` de um campo bool traz lixo nos bytes de cima
+  (`isSelfSender` falso: `int` 1073741824 / -1073741824 / -805306368 e `bool` false; verdadeiro: `int` 1610612737, `bool` true).
+  Por isso o leitor de amigos usa `bool` e nunca `int != 0`.
+- **Mensagem privada = canal 3 do `XChatDocument GetChatInfoList:3`** (o que o painel ja le desde a 0.148.0). Lido hoje: 2
+  mensagens (ids 2 e 3), as duas `isSelfSender` true (enviadas pelo proprio char), `mSenderName` = o proprio char, `mReceiverName` =
+  destinatario; `GetChatInfoList:1` (Mundo) e `:2` (Guilda) tem 201 cada, `:7` (Party) da "campo nulo" fora de party.
+  `_idCounter` do documento = 3205. Uma leitura so das novas (sem nenhuma) custa 2 GETP (`get_Count` e o `id` da ultima): 88 ms.
+- **SEM PROVA AO VIVO:** o aviso com uma mensagem RECEBIDA (`isSelfSender` false no canal 3). O caminho e o mesmo do chat do
+  painel, so que o aviso exige `self` false e `id` novo. Pra provar: mandar um sussurro pro char principal de outro char.
+- O aviso nao leva o texto da mensagem: o log vira diagnostico que o usuario manda pra fora e o Telegram e de terceiro.
+
+## Gold e drops por hora nas Estatisticas (2026-12-14, so leitura ao vivo)
+
+Nada de engine novo: o painel mede com leituras que o app ja fazia.
+
+- **Gold:** `XBagDocument GetItemCount:1,0` (item virtual 1). Lido ao vivo: 256.816.397 (29 ms). 0 ou negativo com gold antes e
+  leitura de jogo recarregando, nao valor.
+- **Total por item: `XBagDocument GetItemCount:<id>,0`.** Conferido ao vivo contra a soma de `itemCount` de todos os espacos da
+  mochila (271 espacos, 244 ids diferentes): **0 diferencas em 244**. Ou seja, o `GetItemCount` soma os presos e os nao presos do
+  `ItemBag` e nao conta o equipado nem o armazem. A varredura dos espacos (`get_Item:<i> itemID`) so serve pra descobrir QUAIS
+  ids existem; o total vem do `GetItemCount`, que e um valor so e nao depende da ordem dos espacos (a caca e a venda reordenam
+  a mochila no meio de uma leitura espaco a espaco, e isso fabricaria drop falso).
+- **Custo:** gold sozinho 29 ms; mochila inteira (271 itemID + 244 totais, lotes de 4 conexoes) 4,3 s. O app le o gold a cada
+  30 s e a mochila a cada 3 min, e nao le nada com o bot parado, o jogo fechado ou o char fora de mundo.
+- **O que NAO conta como drop** (por que o delta bruto da mochila engana):
+  - queda de quantidade (venda, uso de pocao): so aumento conta;
+  - os itens dos espacos de pocao e de remedio do auto-play (`XOptionsDocument GetValue:4034..4038`; no char de teste
+    351002105, 351002115, 351002107, 351002115 e 351002204): a reposicao do AutoBuy sobe a pocao e nao e drop;
+  - o gold da venda de lixo do proprio bot (`main/sell.ts` credita o gold a cada venda; a venda em andamento pausa a medicao);
+  - qualquer rodada em que uma atividade (Guild, Torre, Continental, Firm, Sekhmet, Guild Boss, Horse Racing), o login ou o
+    vigia estava ativo: so renova a base, porque o premio ou o gasto da atividade nao e farm;
+  - leitura da mochila que nao fechou (espaco ilegivel, total que falhou, mais de 500 espacos): descarta a base de itens.
+- **Limites conhecidos (sem como separar so por leitura):** venda ou deposito feitos na mao no jogo (a venda na mao entra como
+  gold ganho); item tirado do armazem ou desequipado (a peca equipada que volta pra mochila) conta como drop; item que o char
+  pegou e vendeu dentro dos mesmos 3 min some do saldo; um id que nunca apareceu na base e chega ja com uma pilha (varredura que
+  perdeu o espaco) conta a pilha inteira como drop uma vez.
+- **Janela ao vivo (so leitura, bot cacando, 6 leituras da mochila em 5,5 min, o codigo real do app):** gold 256.816.895 ->
+  256.813.895, com ganho 6.120 e gasto 9.120 (saldo -3.000: a caca gasta mais em pocao que rende em gold); drops 12 unidades em
+  5 ids (5136 x3, 5152 x4, 410000109 x2, 410000111 x2, 351002110 x1), cada subida de 1 a 2 unidades por leitura, nenhuma queda
+  virou drop. **Nao provado ao vivo:** o desconto da venda do lixo (`main/sell.ts`) rodando de verdade (so em teste com
+  engine falso) e o painel desenhado (a janela do app nao foi aberta; o usuario ja tem o app instalado rodando).

@@ -30,6 +30,8 @@ import { type AppSettings, consolePath, gameFileName, normalizeSettings, otherGa
 import { adbBin, setAdbBin, setEmulator } from "./adbbin";
 import { chatChannelId, chatSendCheck, parseTzOffset, readChatChannel, sayBody } from "../controller/chat";
 import { parseBufs } from "../controller/charstatus";
+import { readFriends } from "../controller/social";
+import { lootNames, readLootFor } from "./loot";
 import { buildNav, type NavMap, parseNavText } from "../controller/navmesh";
 import { claimTowerSweep, runDemonTower, stopDemonTower } from "./tower";
 import { hpPercent, readChannel, readEnemiesAround, readTrainSnapshot, safeToStopHunt, type TrainConfig } from "../controller/train";
@@ -550,6 +552,16 @@ ipcMain.handle("engine:bag", async (e) => {
 
 // Lista de itens da mochila ou do armazem (so leitura, pro painel).
 ipcMain.handle("engine:inventory", async (e, kind: unknown) => readInventoryFor(acct(e).port, kind));
+
+// Gold e drops por hora das Estatisticas (so leitura; ver controller/loot).
+ipcMain.handle("engine:loot", async (e, withBag: unknown, knownIds: unknown) => readLootFor(acct(e).port, withBag === true, knownIds));
+ipcMain.handle("engine:itemnames", async (e, ids: unknown) => lootNames(acct(e).port, ids));
+
+// Amigos online (so leitura, pro aviso de amigo que entra): ver controller/social.
+ipcMain.handle("engine:friends", async (e) => {
+  const a = acct(e);
+  return readFriends((tag, body) => sendCommand("127.0.0.1", a.port, tag, body));
+});
 
 // A outra versao do jogo (o APK que nao esta na configuracao) esta aberta?
 // null = nao. Leitura sem root, pro aviso do topo e pro log do watchdog.
