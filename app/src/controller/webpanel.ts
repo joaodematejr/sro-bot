@@ -18,20 +18,83 @@ export const LOG_LINES = 12; // ultimas linhas do log mandadas pra web
 const LINE_MAX = 300;
 const BODY_MAX = 1024;
 
+// Quem pode abrir o painel:
+// - local: so este PC (escuta em 127.0.0.1);
+// - lan: qualquer aparelho da rede da casa (0.0.0.0);
+// - tailscale: este PC e aparelhos da sua tailnet, de qualquer lugar. Escuta em
+//   0.0.0.0 (o IP do Tailscale pode surgir depois do app abrir), mas so atende
+//   conexao que chegou pela interface do Tailscale vinda de outro IP dele.
+export type WebAccess = "local" | "lan" | "tailscale";
+export const WEB_ACCESS: readonly WebAccess[] = ["local", "lan", "tailscale"];
+
 export interface WebConfig {
   enabled: boolean;
-  lan: boolean; // false: so este PC (127.0.0.1); true: qualquer aparelho da rede
+  access: WebAccess;
   port: number;
 }
 
 export function normalizeWebConfig(raw: unknown): WebConfig {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const port = Number(r.port);
+  // A 0.165.0 gravava so "lan" (true: rede da casa). Arquivo sem "access" e desse
+  // formato: o dono ja escolheu, entao o valor dele vale.
+  const access = WEB_ACCESS.find((a) => a === r.access) ?? (r.lan === true ? "lan" : "local");
   return {
     enabled: r.enabled === true,
-    lan: r.lan === true,
+    access,
     port: Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : WEB_DEFAULT_PORT,
   };
+}
+
+export function bindHost(access: WebAccess): string {
+  return access === "local" ? "127.0.0.1" : "0.0.0.0";
+}
+
+// Endereco IPv4, tirando o prefixo de IPv4 mapeado em IPv6 (::ffff:1.2.3.4).
+function v4(addr: string | undefined): number[] | null {
+  const m = /^(?:::ffff:)?(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/i.exec(addr ?? "");
+  if (!m) return null;
+  const o = m.slice(1).map(Number);
+  return o.every((n) => n <= 255) ? o : null;
+}
+
+export function isLoopback(addr: string | undefined): boolean {
+  if (addr === "::1") return true;
+  const o = v4(addr);
+  return !!o && o[0] === 127;
+}
+
+// O Tailscale da a cada aparelho um IP em 100.64.0.0/10 (100.64.x.x a 100.127.x.x).
+export function isTailscaleIp(addr: string | undefined): boolean {
+  const o = v4(addr);
+  return !!o && o[0] === 100 && o[1] >= 64 && o[1] <= 127;
+}
+
+export function accessAllowed(access: WebAccess, local: string | undefined, remote: string | undefined): boolean {
+  if (access === "lan") return true;
+  if (isLoopback(remote)) return true;
+  if (access === "tailscale") return isTailscaleIp(local) && isTailscaleIp(remote);
+  return false;
+}
+
+export type TailscaleState = "running" | "stopped" | "needs-login" | "unknown";
+
+export interface TailscaleInfo {
+  state: TailscaleState;
+  dnsName: string; // nome MagicDNS do PC, sem o ponto final ("" se nao tem)
+  ips: string[]; // IPv4 do PC na tailnet
+}
+
+// Saida de "tailscale status --json" (so os campos que importam).
+export function parseTailscaleStatus(raw: unknown): TailscaleInfo | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const self = (r.Self && typeof r.Self === "object" ? r.Self : {}) as Record<string, unknown>;
+  const st = r.BackendState;
+  const state: TailscaleState = st === "Running" ? "running" : st === "Stopped" ? "stopped" : st === "NeedsLogin" || st === "NeedsMachineAuth" ? "needs-login" : "unknown";
+  const dns = typeof self.DNSName === "string" ? self.DNSName.replace(/\.$/, "") : "";
+  const ips = Array.isArray(self.TailscaleIPs) ? self.TailscaleIPs.filter((ip): ip is string => typeof ip === "string" && isTailscaleIp(ip)) : [];
+  return { state, dnsName: /^[a-z0-9.-]+$/i.test(dns) ? dns.toLowerCase() : "", ips };
 }
 
 export type CharState = "online" | "combate" | "morto" | "fora";
@@ -145,6 +208,9 @@ export interface AccountView {
 
 export interface WebDeps {
   token: () => string;
+  access: () => WebAccess;
+  // Endereco local (por onde a conexao chegou) e remoto; nos testes, falsos.
+  addresses?: (req: IncomingMessage) => { local?: string; remote?: string };
   accounts: () => AccountView[];
   command: (instance: number, action: BotAction) => Promise<{ ok: boolean; erro?: string }>;
   now?: () => number;
@@ -200,13 +266,19 @@ export function createWebHandler(deps: WebDeps): (req: IncomingMessage, res: Ser
     void (async () => {
       const url = (req.url ?? "/").split("?")[0];
       const method = req.method ?? "GET";
+      const ad = deps.addresses ? deps.addresses(req) : { local: req.socket.localAddress, remote: req.socket.remoteAddress };
+      const access = deps.access();
+      if (!accessAllowed(access, ad.local, ad.remote)) {
+        res.setHeader("Connection", "close");
+        return reply(res, 403, "text/plain; charset=utf-8", access === "tailscale" ? "Painel aberto so pelo Tailscale." : "Painel aberto so neste PC.");
+      }
 
       if (method === "GET" && (url === "/" || url === "/index.html")) return reply(res, 200, "text/html; charset=utf-8", PAGE_HTML);
       if (method === "GET" && url === "/app.js") return reply(res, 200, "text/javascript; charset=utf-8", PAGE_JS);
       if (method === "GET" && url === "/app.css") return reply(res, 200, "text/css; charset=utf-8", PAGE_CSS);
       if (!url.startsWith("/api/")) return json(res, 404, { ok: false, erro: "nao existe" });
 
-      const addr = req.socket.remoteAddress ?? "?";
+      const addr = ad.remote ?? "?";
       if (limiter.blocked(addr)) return json(res, 429, { ok: false, erro: "muitas tentativas com token errado; espere alguns minutos" });
       if (!tokenOk(bearer(req.headers.authorization), deps.token())) {
         limiter.fail(addr);
@@ -253,6 +325,12 @@ export function createWebHandler(deps: WebDeps): (req: IncomingMessage, res: Ser
 }
 
 // Enderecos pra abrir no celular: IPv4 de rede que nao sao do proprio PC.
+type Ifaces = Record<string, Array<{ family: string | number; address: string; internal: boolean }> | undefined>;
+
+export function tailscaleAddresses(ifaces: Ifaces): string[] {
+  return lanAddresses(ifaces).filter(isTailscaleIp);
+}
+
 export function lanAddresses(ifaces: Record<string, Array<{ family: string | number; address: string; internal: boolean }> | undefined>): string[] {
   const out: string[] = [];
   for (const list of Object.values(ifaces)) {

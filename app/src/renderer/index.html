@@ -798,15 +798,23 @@
               <div class="panel p-4 space-y-3">
                 <div>
                   <div class="text-sm font-semibold">Painel web (celular e tablet)</div>
-                  <div class="text-xs text-muted">Abre uma página no navegador com o estado de cada conta e o botão de iniciar e parar o bot. O app e o jogo continuam rodando neste PC. Quem tem o link controla o bot: não mande o link pra ninguém. Senha da conta e token do Telegram nunca vão pra página.</div>
+                  <div class="text-xs text-muted">Abre uma página no navegador com o estado de cada conta e o botão de iniciar e parar o bot. O app e o jogo continuam rodando neste PC. Quem tem o link controla o bot: não mande o link pra ninguém. Senha da conta e token do Telegram nunca vão pra página. Pra abrir de fora de casa, use o Tailscale (grátis): ele liga o celular a este PC sem abrir porta no roteador.</div>
                 </div>
                 <div class="flex flex-wrap items-center gap-4 text-sm text-gray-300">
                   <label class="flex items-center gap-2"><input type="checkbox" id="web-enabled" /> Ligar painel web</label>
-                  <label class="flex items-center gap-2" title="sem isto, só o navegador deste PC abre o painel. Ligado, celulares e tablets no mesmo Wi-Fi também abrem (o Windows pode pedir pra liberar no firewall)"><input type="checkbox" id="web-lan" /> Abrir para a rede da casa</label>
+                  <label class="flex items-center gap-2" title="Rede da casa e Tailscale: o Windows pode pedir pra liberar o app no firewall">Quem abre
+                    <select id="web-access" class="bg-ink-600 border border-line rounded px-2 py-0.5 text-gray-100">
+                      <option value="local">Só este PC</option>
+                      <option value="lan">Rede da casa (mesmo Wi-Fi)</option>
+                      <option value="tailscale">Tailscale (de qualquer lugar)</option>
+                    </select>
+                  </label>
                   <label class="flex items-center gap-2">Porta <input type="number" id="web-port" min="1024" max="65535" class="w-24 bg-ink-600 border border-line rounded px-2 py-0.5 text-gray-100" /></label>
                 </div>
+                <div id="web-ts" class="text-xs text-info"></div>
                 <div id="web-urls" class="space-y-1"></div>
                 <div class="flex items-center gap-3">
+                  <button id="btn-web-refresh" class="btn">Atualizar</button>
                   <button id="btn-web-token" class="btn">Gerar token novo</button>
                   <span id="web-status" class="text-xs text-muted">-</span>
                 </div>

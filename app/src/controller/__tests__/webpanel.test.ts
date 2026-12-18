@@ -4,8 +4,15 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import {
+  accessAllowed,
   type AccountView,
   bearer,
+  bindHost,
+  isLoopback,
+  isTailscaleIp,
+  parseTailscaleStatus,
+  tailscaleAddresses,
+  type WebAccess,
   type BotAction,
   createWebHandler,
   FAIL_WINDOW_MS,
@@ -30,10 +37,17 @@ function status(over: Record<string, unknown> = {}) {
   return sanitizeStatus({ name: "CharA", level: 80, expPct: 12.5, hp: 10, maxHp: 20, mp: 5, maxMp: 9, state: "online", gameOpen: true, botRunning: false, expPerHour: 1000, sessionMs: 60000, notice: "", log: ["a"], ...over })!;
 }
 
-async function serve(accounts: AccountView[], cmd?: (i: number, a: BotAction) => Promise<{ ok: boolean; erro?: string }>, now = () => 100_000) {
+async function serve(
+  accounts: AccountView[],
+  cmd?: (i: number, a: BotAction) => Promise<{ ok: boolean; erro?: string }>,
+  now = () => 100_000,
+  net: { access?: WebAccess; local?: string; remote?: string } = {},
+) {
   const calls: Array<[number, BotAction]> = [];
   const handler = createWebHandler({
     token: () => TOKEN,
+    access: () => net.access ?? "local",
+    ...(net.local || net.remote ? { addresses: () => ({ local: net.local, remote: net.remote }) } : {}),
     accounts: () => accounts,
     command: async (i, a) => {
       calls.push([i, a]);
@@ -62,12 +76,80 @@ async function serve(accounts: AccountView[], cmd?: (i: number, a: BotAction) =>
   return { call, post, calls, close: () => new Promise<void>((r) => server.close(() => r())) };
 }
 
-test("normalizeWebConfig: desligado e porta padrao quando falta ou e invalido", () => {
-  assert.deepEqual(normalizeWebConfig(undefined), { enabled: false, lan: false, port: WEB_DEFAULT_PORT });
-  assert.deepEqual(normalizeWebConfig({ enabled: "true", lan: 1, port: 80 }), { enabled: false, lan: false, port: WEB_DEFAULT_PORT });
-  assert.deepEqual(normalizeWebConfig({ enabled: true, lan: true, port: 30000 }), { enabled: true, lan: true, port: 30000 });
+test("normalizeWebConfig: desligado, so este PC e porta padrao quando falta ou e invalido", () => {
+  assert.deepEqual(normalizeWebConfig(undefined), { enabled: false, access: "local", port: WEB_DEFAULT_PORT });
+  assert.deepEqual(normalizeWebConfig({ enabled: "true", lan: 1, port: 80 }), { enabled: false, access: "local", port: WEB_DEFAULT_PORT });
+  assert.deepEqual(normalizeWebConfig({ enabled: true, access: "tailscale", port: 30000 }), { enabled: true, access: "tailscale", port: 30000 });
+  assert.equal(normalizeWebConfig({ access: "internet" }).access, "local");
   assert.equal(normalizeWebConfig({ port: 70000 }).port, WEB_DEFAULT_PORT);
   assert.equal(normalizeWebConfig({ port: 2000.5 }).port, WEB_DEFAULT_PORT);
+});
+
+test("normalizeWebConfig: arquivo da 0.165.0 (so lan) mantem a escolha do dono", () => {
+  // web-panel.json gravado pela 0.165.0: { enabled, lan, port }
+  assert.deepEqual(normalizeWebConfig({ enabled: true, lan: true, port: 27190 }), { enabled: true, access: "lan", port: 27190 });
+  assert.deepEqual(normalizeWebConfig({ enabled: true, lan: false, port: 27191 }), { enabled: true, access: "local", port: 27191 });
+  // "access" novo vence o "lan" antigo
+  assert.equal(normalizeWebConfig({ lan: true, access: "tailscale" }).access, "tailscale");
+  assert.equal(normalizeWebConfig({ lan: true, access: "local" }).access, "local");
+});
+
+test("bindHost: so este PC fica no 127.0.0.1; rede e Tailscale em 0.0.0.0", () => {
+  assert.equal(bindHost("local"), "127.0.0.1");
+  assert.equal(bindHost("lan"), "0.0.0.0");
+  assert.equal(bindHost("tailscale"), "0.0.0.0");
+});
+
+test("isTailscaleIp e isLoopback: faixa 100.64.0.0/10 e IPv4 mapeado", () => {
+  for (const ip of ["100.64.0.1", "100.100.100.100", "100.127.255.254", "::ffff:100.101.2.3"]) assert.equal(isTailscaleIp(ip), true, ip);
+  for (const ip of ["100.63.255.255", "100.128.0.1", "10.0.0.1", "192.168.1.100", "100.64.0", "100.64.0.256", "fd7a:115c:a1e0::1", undefined]) assert.equal(isTailscaleIp(ip), false, String(ip));
+  for (const ip of ["127.0.0.1", "127.5.0.1", "::1", "::ffff:127.0.0.1"]) assert.equal(isLoopback(ip), true, ip);
+  for (const ip of ["192.168.1.100", "::2", undefined]) assert.equal(isLoopback(ip), false, String(ip));
+});
+
+test("accessAllowed: Tailscale aceita o PC e a tailnet, recusa a rede da casa", () => {
+  // o proprio PC sempre entra
+  for (const a of ["local", "lan", "tailscale"] as const) assert.equal(accessAllowed(a, "127.0.0.1", "127.0.0.1"), true, a);
+  // celular na tailnet chegando pela interface do Tailscale
+  assert.equal(accessAllowed("tailscale", "100.70.1.2", "100.80.3.4"), true);
+  assert.equal(accessAllowed("tailscale", "::ffff:100.70.1.2", "::ffff:100.80.3.4"), true);
+  // celular no Wi-Fi de casa, pelo IP da rede local
+  assert.equal(accessAllowed("tailscale", "192.168.1.100", "192.168.1.50"), false);
+  // pela interface do Tailscale mas vindo de fora da faixa (nao e da tailnet)
+  assert.equal(accessAllowed("tailscale", "100.70.1.2", "192.168.1.50"), false);
+  // de IP do Tailscale para a interface da rede local
+  assert.equal(accessAllowed("tailscale", "192.168.1.100", "100.80.3.4"), false);
+  assert.equal(accessAllowed("lan", "192.168.1.100", "192.168.1.50"), true);
+  assert.equal(accessAllowed("local", "192.168.1.100", "192.168.1.50"), false);
+  assert.equal(accessAllowed("tailscale", undefined, undefined), false);
+});
+
+test("parseTailscaleStatus: estado, nome MagicDNS e IPv4 do PC", () => {
+  const st = parseTailscaleStatus({
+    BackendState: "Running",
+    Self: { DNSName: "Meu-PC.tail1234.ts.net.", TailscaleIPs: ["100.101.102.103", "fd7a:115c:a1e0::1"], Online: true },
+  })!;
+  assert.deepEqual(st, { state: "running", dnsName: "meu-pc.tail1234.ts.net", ips: ["100.101.102.103"] });
+  assert.equal(parseTailscaleStatus({ BackendState: "Stopped", Self: {} })!.state, "stopped");
+  assert.equal(parseTailscaleStatus({ BackendState: "NeedsLogin" })!.state, "needs-login");
+  assert.equal(parseTailscaleStatus({ BackendState: "Starting" })!.state, "unknown");
+  assert.equal(parseTailscaleStatus({ Self: { DNSName: "x y<script>.ts.net." } })!.dnsName, "");
+  assert.deepEqual(parseTailscaleStatus({ Self: { TailscaleIPs: "100.64.0.1" } })!.ips, []);
+  assert.equal(parseTailscaleStatus(null), null);
+  assert.equal(parseTailscaleStatus("Running"), null);
+});
+
+test("tailscaleAddresses: so os IPs da tailnet entre as interfaces", () => {
+  assert.deepEqual(
+    tailscaleAddresses({
+      eth: [{ family: "IPv4", address: "192.168.1.100", internal: false }],
+      Tailscale: [
+        { family: "IPv4", address: "100.101.102.103", internal: false },
+        { family: "IPv6", address: "fd7a:115c:a1e0::1", internal: false },
+      ],
+    }),
+    ["100.101.102.103"],
+  );
 });
 
 test("sanitizeStatus: confere tipos, corta texto e log, estado desconhecido vira fora", () => {
@@ -247,6 +329,40 @@ test("api/bot: comando que lanca vira erro, sem derrubar o servidor", async () =
     assert.equal(r.code, 409);
     assert.match(String(r.body.erro), /tela sumiu/);
     assert.equal((await s.call("/api/status")).code, 200);
+  } finally {
+    await s.close();
+  }
+});
+
+test("modo Tailscale: celular da tailnet entra; aparelho da rede da casa leva 403 sem contar como erro de token", async () => {
+  const accounts = [{ instance: 0, at: 100_000, status: status() }];
+  const inside = await serve(accounts, undefined, undefined, { access: "tailscale", local: "100.70.1.2", remote: "100.80.3.4" });
+  try {
+    assert.equal((await inside.call("/", { token: null })).code, 200);
+    assert.equal((await inside.call("/api/status")).code, 200);
+    assert.equal((await inside.post(JSON.stringify({ instance: 0, action: "stop" }))).code, 200);
+  } finally {
+    await inside.close();
+  }
+  const lan = await serve(accounts, undefined, undefined, { access: "tailscale", local: "192.168.1.100", remote: "192.168.1.50" });
+  try {
+    const page = await lan.call("/", { token: null });
+    assert.equal(page.code, 403);
+    assert.match(page.text, /Tailscale/);
+    for (let i = 0; i < MAX_FAILS + 2; i++) assert.equal((await lan.call("/api/status")).code, 403);
+    const cmd = await lan.post(JSON.stringify({ instance: 0, action: "stop" }));
+    assert.equal(cmd.code, 403);
+    assert.doesNotMatch(cmd.text, /CharA/);
+    assert.equal(lan.calls.length, 0);
+  } finally {
+    await lan.close();
+  }
+});
+
+test("modo so este PC: recusa quem nao e o proprio PC mesmo com token certo", async () => {
+  const s = await serve([{ instance: 0, at: 100_000, status: status() }], undefined, undefined, { access: "local", local: "192.168.1.100", remote: "192.168.1.50" });
+  try {
+    assert.equal((await s.call("/api/status")).code, 403);
   } finally {
     await s.close();
   }
