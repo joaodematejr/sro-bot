@@ -58,6 +58,11 @@ summary{color:#8b93a1;font-size:13px;cursor:pointer}
 pre{white-space:pre-wrap;word-break:break-word;font-size:12px;color:#c4c9d2;background:#0f1215;border-radius:8px;padding:8px;margin:6px 0 0;max-height:220px;overflow:auto}
 .msg{text-align:center;color:#8b93a1;padding:24px 16px}
 .toast{position:fixed;left:12px;right:12px;bottom:calc(16px + env(safe-area-inset-bottom));max-width:560px;margin:0 auto;background:#1f2937;border:1px solid #374151;border-radius:10px;padding:12px 14px;font-size:14px;z-index:3}
+button.act2{width:100%;margin-top:8px;padding:10px;border:1px solid #2b313a;border-radius:10px;background:#1a1e24;color:#e5e7eb;font-size:15px;cursor:pointer}
+.screen{margin-top:10px}
+.screen img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;background:#000;border-radius:8px;cursor:zoom-in}
+.screen:fullscreen{background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.screen:fullscreen img{max-height:calc(100vh - 28px);border-radius:0;cursor:zoom-out}
 footer{text-align:center;padding:16px}
 .link{background:none;border:0;color:#8b93a1;text-decoration:underline;font-size:13px;cursor:pointer}
 .hidden{display:none}
@@ -125,6 +130,81 @@ export const PAGE_JS = `"use strict";
   var busy = {};
   var openLogs = {};
 
+  // "Ver tela": cada conta guarda a propria imagem fora do cartao (o cartao e
+  // redesenhado a cada 2 s). So puxa quadro com a tela aberta e a aba visivel.
+  var screens = {};
+  function screenFor(inst) {
+    if (screens[inst]) return screens[inst];
+    var wrap = el("div", "screen hidden");
+    var img = el("img");
+    img.alt = "Tela do jogo";
+    var info = el("div", "sub", "");
+    wrap.appendChild(img);
+    wrap.appendChild(info);
+    img.addEventListener("click", function () {
+      if (document.fullscreenElement) { document.exitFullscreen().catch(function () {}); return; }
+      if (!wrap.requestFullscreen) return;
+      wrap.requestFullscreen().then(function () {
+        if (screen.orientation && screen.orientation.lock) screen.orientation.lock("landscape").catch(function () {});
+      }).catch(function () {});
+    });
+    screens[inst] = { wrap: wrap, img: img, info: info, on: false, url: "", timer: 0, gen: 0 };
+    return screens[inst];
+  }
+  function screenLoop(inst) {
+    var sc = screens[inst];
+    if (!sc) return;
+    clearTimeout(sc.timer);
+    if (!sc.on || document.hidden || !token) return;
+    var my = ++sc.gen;
+    var t0 = Date.now();
+    var again = function (ms) { if (my === sc.gen && sc.on) sc.timer = setTimeout(function () { screenLoop(inst); }, ms); };
+    fetch("/api/screen?instance=" + inst, { headers: { Authorization: "Bearer " + token }, cache: "no-store" })
+      .then(function (r) {
+        if (r.status === 200) {
+          var age = Number(r.headers.get("X-Frame-Age")) || 0;
+          return r.blob().then(function (b) { return { ok: true, blob: b, age: age }; });
+        }
+        return r.json().catch(function () { return {}; }).then(function (j) { return { ok: false, erro: j.erro || "erro " + r.status }; });
+      })
+      .then(function (r) {
+        if (my !== sc.gen || !sc.on) return;
+        if (r.ok) {
+          var u = URL.createObjectURL(r.blob);
+          var old = sc.url;
+          sc.url = u;
+          sc.img.src = u;
+          if (old) URL.revokeObjectURL(old);
+          sc.info.textContent = "Ao vivo, " + new Date().toLocaleTimeString("pt-BR") + (r.age > 1500 ? " (quadro de " + Math.round(r.age / 1000) + " s atras)" : "") + ". Toque na imagem para tela cheia.";
+          again(Math.max(0, 500 - (Date.now() - t0)));
+        } else {
+          sc.info.textContent = "Sem tela: " + r.erro;
+          again(2000);
+        }
+      })
+      .catch(function () {
+        if (my !== sc.gen) return;
+        sc.info.textContent = "Sem conexao com o PC.";
+        again(2000);
+      });
+  }
+  function toggleScreen(inst, btn) {
+    var sc = screenFor(inst);
+    sc.on = !sc.on;
+    sc.wrap.classList.toggle("hidden", !sc.on);
+    btn.textContent = sc.on ? "Fechar tela" : "Ver tela";
+    if (sc.on) {
+      sc.info.textContent = "Carregando a tela...";
+      screenLoop(inst);
+      return;
+    }
+    clearTimeout(sc.timer);
+    sc.gen++;
+    if (sc.url) URL.revokeObjectURL(sc.url);
+    sc.url = "";
+    sc.img.removeAttribute("src");
+  }
+
   function card(a) {
     var s = a.status;
     var c = el("section", "card");
@@ -155,6 +235,12 @@ export const PAGE_JS = `"use strict";
     btn.disabled = !!busy[a.instance] || !a.responding || (!run && !s.gameOpen);
     btn.addEventListener("click", function () { command(a.instance, run ? "stop" : "start", s.name || "instancia " + a.instance); });
     c.appendChild(btn);
+    var sc = screenFor(a.instance);
+    var sbtn = el("button", "act2", sc.on ? "Fechar tela" : "Ver tela");
+    sbtn.disabled = !a.responding;
+    sbtn.addEventListener("click", function () { toggleScreen(a.instance, sbtn); });
+    c.appendChild(sbtn);
+    c.appendChild(sc.wrap);
     if (!run && !s.gameOpen && a.responding) c.appendChild(el("p", "sub", "Abra o jogo pelo app no PC para iniciar o bot."));
     if (s.log && s.log.length) {
       var d = el("details");
@@ -224,7 +310,11 @@ export const PAGE_JS = `"use strict";
     token = "";
     refresh();
   });
-  document.addEventListener("visibilitychange", function () { if (!document.hidden) refresh(); });
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) return;
+    refresh();
+    Object.keys(screens).forEach(function (k) { screenLoop(Number(k)); });
+  });
   refresh();
 })();
 `;

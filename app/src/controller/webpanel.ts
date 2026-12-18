@@ -11,6 +11,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { PAGE_CSS, PAGE_HTML, PAGE_JS } from "./webpage";
+import type { ScreenResult } from "./webscreen";
 
 export const WEB_DEFAULT_PORT = 27190;
 export const STATUS_STALE_MS = 10_000; // tela sem mandar status ha mais que isso: "sem resposta"
@@ -213,6 +214,7 @@ export interface WebDeps {
   addresses?: (req: IncomingMessage) => { local?: string; remote?: string };
   accounts: () => AccountView[];
   command: (instance: number, action: BotAction) => Promise<{ ok: boolean; erro?: string }>;
+  screen?: (instance: number) => Promise<ScreenResult>; // "Ver tela" (controller/webscreen.ts)
   now?: () => number;
 }
 
@@ -222,7 +224,7 @@ const SECURITY_HEADERS: Record<string, string> = {
   "Referrer-Policy": "no-referrer",
   "X-Frame-Options": "DENY",
   "Content-Security-Policy":
-    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 };
 
 function reply(res: ServerResponse, code: number, type: string, body: string): void {
@@ -264,7 +266,7 @@ export function createWebHandler(deps: WebDeps): (req: IncomingMessage, res: Ser
   const limiter = new FailLimiter(now);
   return (req, res) => {
     void (async () => {
-      const url = (req.url ?? "/").split("?")[0];
+      const [url, qs = ""] = (req.url ?? "/").split("?");
       const method = req.method ?? "GET";
       const ad = deps.addresses ? deps.addresses(req) : { local: req.socket.localAddress, remote: req.socket.remoteAddress };
       const access = deps.access();
@@ -293,6 +295,20 @@ export function createWebHandler(deps: WebDeps): (req: IncomingMessage, res: Ser
           .sort((a, b) => a.instance - b.instance)
           .map((a) => ({ instance: a.instance, responding: a.at > 0 && t - a.at <= STATUS_STALE_MS, ageMs: a.at > 0 ? t - a.at : null, status: a.status }));
         return json(res, 200, { ok: true, accounts });
+      }
+
+      if (url === "/api/screen") {
+        if (method !== "GET") return json(res, 405, { ok: false, erro: "metodo" });
+        // So digitos: sem o parametro, Number(null) viraria a instancia 0.
+        const raw = new URLSearchParams(qs).get("instance") ?? "";
+        const n = /^\d{1,4}$/.test(raw) ? Number(raw) : -1;
+        if (n < 0) return json(res, 400, { ok: false, erro: "instancia invalida" });
+        if (!deps.screen) return json(res, 404, { ok: false, erro: "ver tela indisponivel" });
+        if (!deps.accounts().some((a) => a.instance === n)) return json(res, 404, { ok: false, erro: "conta nao aberta no app" });
+        const r = await deps.screen(n).catch((e: unknown): ScreenResult => ({ ok: false, erro: String(e) }));
+        if (!r.ok) return json(res, 503, r);
+        res.writeHead(200, { ...SECURITY_HEADERS, "Content-Type": "image/jpeg", "X-Frame-Age": String(Math.max(0, now() - r.at)) });
+        return res.end(r.jpeg);
       }
 
       if (url === "/api/bot") {
