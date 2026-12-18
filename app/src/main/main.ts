@@ -46,6 +46,8 @@ import { isGuildBossOpen, isInGuildBossArena, runGuildBoss, stopGuildBoss } from
 import type { SekhmetConfig } from "../controller/sekhmet";
 import { isInSekhmetArena, isSekhmetOpen, runSekhmet, stopSekhmet } from "./sekhmet";
 import { forgetInventory, readInventoryFor } from "./inventory";
+import { type AccountView, type BotAction, sanitizeStatus, type WebStatus } from "../controller/webpanel";
+import { renewWebToken, setWeb, setWebDir, startWeb, stopWeb, webState } from "./web";
 import type { HorseRaceConfig } from "../controller/horserace";
 import { isHorseRaceOpen, isInHorseRace, runHorseRace, stopHorseRace } from "./horserace";
 import type { CardAlbumConfig } from "../controller/cardalbum";
@@ -1238,12 +1240,67 @@ ipcMain.handle("ai:chat", async (e, history: ChatMessage[], appInfo: AppInfo) =>
 
 ipcMain.handle("ai:models", async (e) => providerModels());
 
+// Painel web (controller/webpanel.ts): cada tela empurra o proprio status a cada
+// 1 s; o comando da web vai pra tela da conta, que responde pelo web:result.
+const webStatus = new Map<number, { at: number; status: WebStatus }>();
+const webPending = new Map<number, (r: { ok: boolean; erro?: string }) => void>();
+let webSeq = 0;
+const WEB_COMMAND_TIMEOUT_MS = 5000;
+
+ipcMain.on("web:status", (e, raw: unknown) => {
+  const a = byContents.get(e.sender.id);
+  const st = sanitizeStatus(raw);
+  if (a && st) webStatus.set(a.instance, { at: Date.now(), status: st });
+});
+
+ipcMain.on("web:result", (_e, id: unknown, r: unknown) => {
+  if (typeof id !== "number") return;
+  const done = webPending.get(id);
+  if (!done) return;
+  webPending.delete(id);
+  const o = (r && typeof r === "object" ? r : {}) as { ok?: unknown; erro?: unknown };
+  done({ ok: o.ok === true, ...(typeof o.erro === "string" ? { erro: o.erro.slice(0, 200) } : {}) });
+});
+
+function webAccounts(): AccountView[] {
+  const out: AccountView[] = [];
+  for (const a of accounts.values()) {
+    if (!a.view || a.view.webContents.isDestroyed()) continue;
+    const s = webStatus.get(a.instance);
+    out.push({ instance: a.instance, at: s?.at ?? 0, status: s?.status ?? null });
+  }
+  return out;
+}
+
+function webCommand(instance: number, action: BotAction): Promise<{ ok: boolean; erro?: string }> {
+  const a = accounts.get(instance);
+  if (!a?.view || a.view.webContents.isDestroyed()) return Promise.resolve({ ok: false, erro: "conta nao aberta no app" });
+  const id = ++webSeq;
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      webPending.delete(id);
+      resolve({ ok: false, erro: "a tela da conta nao respondeu" });
+    }, WEB_COMMAND_TIMEOUT_MS);
+    webPending.set(id, (r) => {
+      clearTimeout(timer);
+      resolve(r);
+    });
+    send(a, "sro:log", `[web] pedido do painel web: ${action === "start" ? "iniciar" : "parar"} o bot`);
+    send(a, "web:command", id, action);
+  });
+}
+
+ipcMain.handle("web:get", () => webState());
+ipcMain.handle("web:set", (_e, cfg: unknown) => setWeb(cfg));
+ipcMain.handle("web:newtoken", () => renewWebToken());
+
 // Base das libs (o libmain.so que estava antes da injecao) por emulador, fora do repo.
 setBackupDir(path.join(app.getPath("userData"), "game-backup"));
 setVpnDir(path.join(app.getPath("userData"), "vpn"));
 setAiDir(app.getPath("userData"));
 setTelegramDir(app.getPath("userData"));
 setCardAlbumDir(app.getPath("userData"));
+setWebDir(app.getPath("userData"));
 // Arquivos que o engine grava no aparelho, lidos pelo serial de cada conta.
 setSellGameFileReader(readGameFile);
 setQigongGameFileReader(readGameFile);
@@ -1257,6 +1314,7 @@ app.whenReady().then(async () => {
     console.log("historico desligado: " + String(e));
   }
   createWindow();
+  void startWeb({ accounts: webAccounts, command: webCommand });
   setupUpdater(
     (s) => {
       for (const a of accounts.values()) send(a, "update:status", s);
@@ -1277,7 +1335,10 @@ app.whenReady().then(async () => {
   );
 });
 
-app.on("before-quit", () => flushHistory(true));
+app.on("before-quit", () => {
+  flushHistory(true);
+  void stopWeb();
+});
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();

@@ -125,6 +125,12 @@ interface UpdateUiState {
 }
 
 declare global {
+  interface WebPanelState {
+    config: { enabled: boolean; lan: boolean; port: number };
+    running: boolean;
+    urls: string[];
+    erro?: string;
+  }
   interface Window {
     sro: {
       setup: () => Promise<{ serial: string; port: number }>;
@@ -253,6 +259,11 @@ declare global {
       autoLogin: () => Promise<{ ok: boolean; log: string }>;
       stopLogin: () => Promise<void>;
       uiLog: (m: string) => void;
+      webStatus: (s: unknown) => void;
+      onWebCommand: (cb: (action: "start" | "stop") => Promise<{ ok: boolean; erro?: string }>) => void;
+      webGet: () => Promise<WebPanelState>;
+      webSet: (cfg: { enabled: boolean; lan: boolean; port: number }) => Promise<WebPanelState>;
+      webNewToken: () => Promise<WebPanelState>;
       onLog: (cb: (msg: string) => void) => void;
       appVersion: () => Promise<string>;
       updateState: () => Promise<UpdateUiState>;
@@ -740,6 +751,7 @@ async function wireAi(): Promise<void> {
   });
   void wireCred();
   void wireTelegram();
+  void wireWebPanel();
   $("btn-sell-now").addEventListener("click", async () => {
     log("venda do lixo: vendendo...");
     const freed = await window.sro.sellJunk().catch(() => 0);
@@ -3265,6 +3277,49 @@ async function wireTelegram(): Promise<void> {
   showTg(await window.sro.tgGet());
 }
 
+// ---- Painel web (main/web.ts): ligar, rede da casa, porta e links ----
+function showWebPanel(st: WebPanelState, msg?: string): void {
+  ($("web-enabled") as HTMLInputElement).checked = st.config.enabled;
+  ($("web-lan") as HTMLInputElement).checked = st.config.lan;
+  ($("web-port") as HTMLInputElement).value = String(st.config.port);
+  ($("btn-web-token") as HTMLButtonElement).disabled = !st.running;
+  const box = $("web-urls");
+  box.textContent = "";
+  for (const u of st.urls) {
+    const row = document.createElement("div");
+    row.className = "flex items-center gap-2";
+    const code = document.createElement("code");
+    code.className = "flex-1 truncate text-xs text-gray-300";
+    code.textContent = u;
+    const copy = document.createElement("button");
+    copy.className = "btn";
+    copy.textContent = "Copiar";
+    copy.addEventListener("click", () => void navigator.clipboard.writeText(u).then(() => ($("web-status").textContent = "link copiado.")));
+    row.append(code, copy);
+    box.appendChild(row);
+  }
+  $("web-status").textContent =
+    msg ?? (st.erro ? "erro: " + st.erro : st.running ? (st.config.lan ? "ligado na rede da casa." : "ligado so neste PC.") : "desligado.");
+}
+
+async function wireWebPanel(): Promise<void> {
+  const save = async () => {
+    const port = Number(($("web-port") as HTMLInputElement).value);
+    showWebPanel(
+      await window.sro.webSet({ enabled: ($("web-enabled") as HTMLInputElement).checked, lan: ($("web-lan") as HTMLInputElement).checked, port }),
+    );
+  };
+  $("web-enabled").addEventListener("change", () => void save());
+  $("web-lan").addEventListener("change", () => void save());
+  $("web-port").addEventListener("change", () => void save());
+  $("btn-web-token").addEventListener("click", async () => {
+    if (!confirm("Gerar um token novo? Todo aparelho que ja tinha o link perde o acesso.")) return;
+    const st = await window.sro.webNewToken();
+    showWebPanel(st, st.erro ? "erro: " + st.erro : "token novo gerado; abra o link de novo no celular.");
+  });
+  showWebPanel(await window.sro.webGet());
+}
+
 // ---- Historico (Farm & Hunting) ----
 
 const fmtNum = (n: number) => n.toLocaleString("pt-BR");
@@ -3627,6 +3682,7 @@ function liveKey(p: PlayerState): string {
 async function readOnce(): Promise<void> {
   try {
     const p = await window.sro.player();
+    webLast = { p, at: Date.now() };
     renderPlayer(p);
     if (p.ok && liveKey(p) !== liveSeen) {
       liveSeen = liveKey(p);
@@ -3655,6 +3711,58 @@ function startPolling(): void {
   };
   loop();
   log("leitura iniciada (1s)");
+}
+
+function startBot(): { ok: boolean; erro?: string } {
+  if (polling) return { ok: true };
+  if (!gameOpen) {
+    log("abra o jogo primeiro (Abrir jogo).");
+    return { ok: false, erro: "abra o jogo primeiro pelo app no PC" };
+  }
+  startPolling();
+  setBotBtn();
+  log("bot iniciado: rodando atividades ativas.");
+  void runEnabledActivities();
+  return { ok: true };
+}
+
+function stopBot(): { ok: boolean } {
+  if (!polling) return { ok: true };
+  stopPolling();
+  void stopActivities();
+  setBotBtn();
+  return { ok: true };
+}
+
+// ---- Painel web: o que esta tela manda pro main a cada 1 s ----
+// Leitura com mais de 5 s (bot parado: o polling nao roda) nao vai: o celular
+// mostraria HP e estado velhos como se fossem de agora.
+let webLast: { p: PlayerState; at: number } | null = null;
+const WEB_FRESH_MS = 5000;
+
+function webSnapshot(): Record<string, unknown> {
+  const fresh = webLast && Date.now() - webLast.at <= WEB_FRESH_MS ? webLast.p : null;
+  const p = fresh?.ok ? fresh : null;
+  const s = stats;
+  const upMs = s ? Date.now() - s.start : 0;
+  const maxExp = p?.maxExp ?? 0;
+  const lines = ($("log").textContent ?? "").split("\n").filter((l) => l.trim()).slice(0, 12);
+  return {
+    name: p?.name || s?.cur?.name || "",
+    level: p?.level ?? null,
+    expPct: p && maxExp > 0 ? ((p.exp ?? 0) / maxExp) * 100 : null,
+    hp: p?.hp ?? null,
+    maxHp: p?.maxHp ?? null,
+    mp: p?.mp ?? null,
+    maxMp: p?.maxMp ?? null,
+    state: !p ? "fora" : p.dead ? "morto" : p.inCombat ? "combate" : "online",
+    gameOpen,
+    botRunning: polling,
+    expPerHour: s && polling && upMs > 60000 ? s.totalExp / (upMs / 3600000) : null,
+    sessionMs: s && polling ? upMs : null,
+    notice: stopNotice ? stopNotice.text : "",
+    log: lines,
+  };
 }
 
 function stopPolling(): void {
@@ -3705,22 +3813,10 @@ function wire(): void {
 
   // Botao do BOT: inicia o monitoramento e roda as atividades marcadas (Ativa);
   // parar encerra tudo.
-  $("btn-bot").addEventListener("click", () => {
-    if (!polling) {
-      if (!gameOpen) {
-        log("abra o jogo primeiro (Abrir jogo).");
-        return;
-      }
-      startPolling();
-      setBotBtn();
-      log("bot iniciado: rodando atividades ativas.");
-      void runEnabledActivities();
-    } else {
-      stopPolling();
-      void stopActivities();
-      setBotBtn();
-    }
-  });
+  $("btn-bot").addEventListener("click", () => void (polling ? stopBot() : startBot()));
+  // O painel web (celular) liga e desliga pelo mesmo caminho do botao.
+  window.sro.onWebCommand(async (action) => (action === "start" ? startBot() : stopBot()));
+  window.setInterval(() => window.sro.webStatus(webSnapshot()), 1000);
 
   // Checkbox de auto-login: persiste a preferencia; o disparo acontece no
   // polling quando o char esta fora de mundo (ver maybeAutoLogin).
