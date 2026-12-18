@@ -30,6 +30,7 @@ import {
   WEB_DEFAULT_PORT,
 } from "../webpanel";
 import { PAGE_CSS, PAGE_HTML, PAGE_JS } from "../webpage";
+import type { ScreenResult } from "../webscreen";
 
 const TOKEN = newToken();
 
@@ -42,11 +43,13 @@ async function serve(
   cmd?: (i: number, a: BotAction) => Promise<{ ok: boolean; erro?: string }>,
   now = () => 100_000,
   net: { access?: WebAccess; local?: string; remote?: string } = {},
+  screen?: (instance: number) => Promise<ScreenResult>,
 ) {
   const calls: Array<[number, BotAction]> = [];
   const handler = createWebHandler({
     token: () => TOKEN,
     access: () => net.access ?? "local",
+    ...(screen ? { screen } : {}),
     ...(net.local || net.remote ? { addresses: () => ({ local: net.local, remote: net.remote }) } : {}),
     accounts: () => accounts,
     command: async (i, a) => {
@@ -363,6 +366,76 @@ test("modo so este PC: recusa quem nao e o proprio PC mesmo com token certo", as
   const s = await serve([{ instance: 0, at: 100_000, status: status() }], undefined, undefined, { access: "local", local: "192.168.1.100", remote: "192.168.1.50" });
   try {
     assert.equal((await s.call("/api/status")).code, 403);
+  } finally {
+    await s.close();
+  }
+});
+
+test("api/screen: devolve o JPEG da conta com token, idade do quadro e sem cache", async () => {
+  const asked: number[] = [];
+  const s = await serve([{ instance: 1, at: 100_000, status: status() }], undefined, () => 100_000, {}, async (i) => {
+    asked.push(i);
+    return { ok: true, jpeg: Buffer.from([0xff, 0xd8, 0xff, 1, 2]), at: 99_700 };
+  });
+  try {
+    const r = await s.call("/api/screen?instance=1");
+    assert.equal(r.code, 200);
+    assert.equal(r.headers.get("content-type"), "image/jpeg");
+    assert.equal(r.headers.get("x-frame-age"), "300");
+    assert.equal(r.headers.get("cache-control"), "no-store");
+    assert.deepEqual(asked, [1]);
+  } finally {
+    await s.close();
+  }
+});
+
+test("api/screen: sem token, conta fechada, instancia ruim, falha da captura e POST", async () => {
+  let n = 0;
+  const s = await serve([{ instance: 0, at: 100_000, status: status() }], undefined, undefined, {}, async () => {
+    n++;
+    return { ok: false, erro: "emulador fechado ou sem adb" };
+  });
+  try {
+    assert.equal((await s.call("/api/screen?instance=0", { token: null })).code, 401);
+    assert.equal((await s.call("/api/screen?instance=3")).code, 404);
+    assert.equal((await s.call("/api/screen?instance=-1")).code, 400);
+    assert.equal((await s.call("/api/screen?instance=x")).code, 400);
+    assert.equal((await s.call("/api/screen")).code, 400);
+    assert.equal(n, 0);
+    const fail = await s.call("/api/screen?instance=0");
+    assert.equal(fail.code, 503);
+    assert.equal(fail.body.erro, "emulador fechado ou sem adb");
+    assert.equal((await s.call("/api/screen?instance=0", { method: "POST" })).code, 405);
+  } finally {
+    await s.close();
+  }
+  const none = await serve([{ instance: 0, at: 100_000, status: status() }]);
+  try {
+    assert.equal((await none.call("/api/screen?instance=0")).code, 404);
+  } finally {
+    await none.close();
+  }
+});
+
+test("api/screen: no modo Tailscale o Wi-Fi de casa nao ve a tela", async () => {
+  const s = await serve([{ instance: 0, at: 100_000, status: status() }], undefined, undefined, { access: "tailscale", local: "192.168.1.100", remote: "192.168.1.50" }, async () => ({
+    ok: true,
+    jpeg: Buffer.from("x"),
+    at: 100_000,
+  }));
+  try {
+    assert.equal((await s.call("/api/screen?instance=0")).code, 403);
+  } finally {
+    await s.close();
+  }
+});
+
+test("pagina: CSP deixa a imagem da tela (blob:) e nada mais de fora", async () => {
+  const s = await serve([]);
+  try {
+    const csp = (await s.call("/", { token: null })).headers.get("content-security-policy") ?? "";
+    assert.match(csp, /img-src 'self' data: blob:;/);
+    assert.match(csp, /connect-src 'self';/);
   } finally {
     await s.close();
   }

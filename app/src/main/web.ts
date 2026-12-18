@@ -9,6 +9,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 
+import type { ScreenResult } from "../controller/webscreen";
 import {
   type AccountView,
   bindHost,
@@ -37,6 +38,7 @@ export interface WebState {
 interface WebDepsMain {
   accounts: () => AccountView[];
   command: (instance: number, action: BotAction) => Promise<{ ok: boolean; erro?: string }>;
+  screen: (instance: number) => Promise<ScreenResult>;
 }
 
 let dir = "";
@@ -96,7 +98,7 @@ async function open(cfg: WebConfig): Promise<void> {
   if (!cfg.enabled || !deps) return;
   if (!loadToken()) saveNewToken();
   const d = deps;
-  const s = http.createServer(createWebHandler({ token: () => token, access: () => current.access, accounts: d.accounts, command: d.command }));
+  const s = http.createServer(createWebHandler({ token: () => token, access: () => current.access, accounts: d.accounts, command: d.command, screen: d.screen }));
   s.requestTimeout = 10_000;
   s.headersTimeout = 10_000;
   await new Promise<void>((resolve) => {

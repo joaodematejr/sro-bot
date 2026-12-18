@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, type WebContents, WebContentsView } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, type WebContents, WebContentsView } from "electron";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -48,6 +48,7 @@ import { isInSekhmetArena, isSekhmetOpen, runSekhmet, stopSekhmet } from "./sekh
 import { forgetInventory, readInventoryFor } from "./inventory";
 import { type AccountView, type BotAction, sanitizeStatus, type WebStatus } from "../controller/webpanel";
 import { renewWebToken, setWeb, setWebDir, startWeb, stopWeb, webState } from "./web";
+import { JPEG_QUALITY, parseRawScreencap, rgbaToBgra, SCREEN_WIDTH, ScreenService } from "../controller/webscreen";
 import type { HorseRaceConfig } from "../controller/horserace";
 import { isHorseRaceOpen, isInHorseRace, runHorseRace, stopHorseRace } from "./horserace";
 import type { CardAlbumConfig } from "../controller/cardalbum";
@@ -149,6 +150,9 @@ interface Account {
 
 const accounts = new Map<number, Account>();
 const byContents = new Map<number, Account>();
+// "Ver tela" do painel web (captureScreen mais abaixo). Aqui em cima porque o
+// applySettings, chamado ao carregar o modulo, descarta o quadro na troca de jogo.
+const webScreens = new ScreenService(captureScreen);
 
 // Serial do adb da conta (SRO_SERIAL fixa o da que abre primeiro).
 function accountSerial(instance: number): string {
@@ -205,6 +209,7 @@ function applySettings(s: AppSettings): void {
     if (gameChanged) {
       a.lastLogin = {};
       forgetInventory(a.port);
+      webScreens.forget(a.instance);
     }
     a.serial = accountSerial(a.instance);
   }
@@ -1290,6 +1295,23 @@ function webCommand(instance: number, action: BotAction): Promise<{ ok: boolean;
   });
 }
 
+// "Ver tela": screencap cru (sem o PNG do emulador, ~2x mais rapido), RGBA para
+// BGRA (provado: sem a troca o Windows pinta azul) e JPEG menor. So le a tela.
+async function captureScreen(instance: number): Promise<Buffer> {
+  const a = accounts.get(instance);
+  if (!a) throw new Error("conta nao aberta no app");
+  const { stdout } = await execFileP(adbBin(), ["-s", a.serial, "exec-out", "screencap"], {
+    encoding: "buffer",
+    maxBuffer: 64 * 1024 * 1024,
+    timeout: 5000,
+    windowsHide: true,
+  });
+  const f = parseRawScreencap(stdout);
+  if (!f) throw new Error("formato de tela desconhecido");
+  const img = nativeImage.createFromBitmap(rgbaToBgra(f.pixels), { width: f.width, height: f.height });
+  const w = Math.min(SCREEN_WIDTH, f.width);
+  return (w < f.width ? img.resize({ width: w, quality: "good" }) : img).toJPEG(JPEG_QUALITY);
+}
 ipcMain.handle("web:get", () => webState());
 ipcMain.handle("web:set", (_e, cfg: unknown) => setWeb(cfg));
 ipcMain.handle("web:newtoken", () => renewWebToken());
@@ -1314,7 +1336,7 @@ app.whenReady().then(async () => {
     console.log("historico desligado: " + String(e));
   }
   createWindow();
-  void startWeb({ accounts: webAccounts, command: webCommand });
+  void startWeb({ accounts: webAccounts, command: webCommand, screen: (i) => webScreens.get(i) });
   setupUpdater(
     (s) => {
       for (const a of accounts.values()) send(a, "update:status", s);
