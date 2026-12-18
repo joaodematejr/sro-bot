@@ -125,10 +125,12 @@ interface UpdateUiState {
 }
 
 declare global {
+  type WebAccess = "local" | "lan" | "tailscale";
   interface WebPanelState {
-    config: { enabled: boolean; lan: boolean; port: number };
+    config: { enabled: boolean; access: WebAccess; port: number };
     running: boolean;
     urls: string[];
+    tailscale?: { installed: boolean; state: "running" | "stopped" | "needs-login" | "unknown"; dnsName: string; ips: string[] };
     erro?: string;
   }
   interface Window {
@@ -262,7 +264,7 @@ declare global {
       webStatus: (s: unknown) => void;
       onWebCommand: (cb: (action: "start" | "stop") => Promise<{ ok: boolean; erro?: string }>) => void;
       webGet: () => Promise<WebPanelState>;
-      webSet: (cfg: { enabled: boolean; lan: boolean; port: number }) => Promise<WebPanelState>;
+      webSet: (cfg: { enabled: boolean; access: WebAccess; port: number }) => Promise<WebPanelState>;
       webNewToken: () => Promise<WebPanelState>;
       onLog: (cb: (msg: string) => void) => void;
       appVersion: () => Promise<string>;
@@ -3280,7 +3282,8 @@ async function wireTelegram(): Promise<void> {
 // ---- Painel web (main/web.ts): ligar, rede da casa, porta e links ----
 function showWebPanel(st: WebPanelState, msg?: string): void {
   ($("web-enabled") as HTMLInputElement).checked = st.config.enabled;
-  ($("web-lan") as HTMLInputElement).checked = st.config.lan;
+  ($("web-access") as HTMLSelectElement).value = st.config.access;
+  $("web-ts").textContent = st.config.enabled ? tailscaleHint(st) : "";
   ($("web-port") as HTMLInputElement).value = String(st.config.port);
   ($("btn-web-token") as HTMLButtonElement).disabled = !st.running;
   const box = $("web-urls");
@@ -3299,18 +3302,35 @@ function showWebPanel(st: WebPanelState, msg?: string): void {
     box.appendChild(row);
   }
   $("web-status").textContent =
-    msg ?? (st.erro ? "erro: " + st.erro : st.running ? (st.config.lan ? "ligado na rede da casa." : "ligado so neste PC.") : "desligado.");
+    msg ?? (st.erro ? "erro: " + st.erro : st.running ? WEB_ACCESS_TEXT[st.config.access] : "desligado.");
+}
+
+const WEB_ACCESS_TEXT: Record<WebAccess, string> = {
+  local: "ligado so neste PC.",
+  lan: "ligado na rede da casa.",
+  tailscale: "ligado pelo Tailscale (este PC e os aparelhos da sua tailnet).",
+};
+
+// O que falta pro celular abrir de fora de casa.
+function tailscaleHint(st: WebPanelState): string {
+  const ts = st.tailscale;
+  if (st.config.access !== "tailscale" || !ts) return "";
+  if (!ts.installed) return "Tailscale nao encontrado neste PC. Instale pelo site tailscale.com/download no PC e no celular e entre com a mesma conta nos dois.";
+  if (ts.state === "needs-login") return "O Tailscale deste PC esta sem login. Abra o Tailscale na bandeja do Windows e entre na sua conta.";
+  if (ts.state === "stopped") return "O Tailscale deste PC esta desligado. Ligue pela bandeja do Windows (Connect).";
+  if (!ts.ips.length) return "O Tailscale ainda nao deu IP a este PC. Espere alguns segundos e clique em Atualizar.";
+  return `Tailscale conectado${ts.dnsName ? " como " + ts.dnsName : ""}. No celular, ligue o Tailscale (mesma conta) e abra o link ${ts.dnsName ? "com esse nome" : "com o IP 100.x"}. Funciona fora de casa, no 4G.`;
 }
 
 async function wireWebPanel(): Promise<void> {
   const save = async () => {
     const port = Number(($("web-port") as HTMLInputElement).value);
-    showWebPanel(
-      await window.sro.webSet({ enabled: ($("web-enabled") as HTMLInputElement).checked, lan: ($("web-lan") as HTMLInputElement).checked, port }),
-    );
+    const access = ($("web-access") as HTMLSelectElement).value as WebAccess;
+    showWebPanel(await window.sro.webSet({ enabled: ($("web-enabled") as HTMLInputElement).checked, access, port }));
   };
   $("web-enabled").addEventListener("change", () => void save());
-  $("web-lan").addEventListener("change", () => void save());
+  $("web-access").addEventListener("change", () => void save());
+  $("btn-web-refresh").addEventListener("click", async () => showWebPanel(await window.sro.webGet()));
   $("web-port").addEventListener("change", () => void save());
   $("btn-web-token").addEventListener("click", async () => {
     if (!confirm("Gerar um token novo? Todo aparelho que ja tinha o link perde o acesso.")) return;

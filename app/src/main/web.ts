@@ -3,17 +3,34 @@
 // rotas e da seguranca fica em controller/webpanel.ts.
 
 import { safeStorage } from "electron";
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 
-import { type AccountView, type BotAction, createWebHandler, lanAddresses, newToken, normalizeWebConfig, panelUrl, type WebConfig } from "../controller/webpanel";
+import {
+  type AccountView,
+  bindHost,
+  type BotAction,
+  createWebHandler,
+  isTailscaleIp,
+  lanAddresses,
+  newToken,
+  normalizeWebConfig,
+  panelUrl,
+  parseTailscaleStatus,
+  tailscaleAddresses,
+  type TailscaleInfo,
+  type WebConfig,
+} from "../controller/webpanel";
 
 export interface WebState {
   config: WebConfig;
   running: boolean;
   urls: string[]; // com o token: so aparecem na tela do app
+  // So no modo Tailscale. installed false: nem o programa nem a interface achados.
+  tailscale?: TailscaleInfo & { installed: boolean };
   erro?: string;
 }
 
@@ -27,6 +44,7 @@ let deps: WebDepsMain | null = null;
 let server: http.Server | null = null;
 let lastError = "";
 let token = "";
+let current: WebConfig = normalizeWebConfig(undefined);
 
 const configFile = () => path.join(dir, "web-panel.json");
 const tokenFile = () => path.join(dir, "web-token.bin");
@@ -74,10 +92,11 @@ function close(): Promise<void> {
 async function open(cfg: WebConfig): Promise<void> {
   await close();
   lastError = "";
+  current = cfg;
   if (!cfg.enabled || !deps) return;
   if (!loadToken()) saveNewToken();
   const d = deps;
-  const s = http.createServer(createWebHandler({ token: () => token, accounts: d.accounts, command: d.command }));
+  const s = http.createServer(createWebHandler({ token: () => token, access: () => current.access, accounts: d.accounts, command: d.command }));
   s.requestTimeout = 10_000;
   s.headersTimeout = 10_000;
   await new Promise<void>((resolve) => {
@@ -85,19 +104,55 @@ async function open(cfg: WebConfig): Promise<void> {
       lastError = e.code === "EADDRINUSE" ? `a porta ${cfg.port} ja esta em uso; escolha outra` : String(e.message ?? e);
       resolve();
     });
-    s.listen(cfg.port, cfg.lan ? "0.0.0.0" : "127.0.0.1", () => {
+    s.listen(cfg.port, bindHost(cfg.access), () => {
       server = s;
       resolve();
     });
   });
 }
 
-export function webState(): WebState {
+// Onde o Windows instala o Tailscale; fora dele, o do PATH.
+const TAILSCALE_CLI = [path.join(process.env.ProgramFiles ?? "C:\\Program Files", "Tailscale", "tailscale.exe"), "tailscale"];
+
+function runTailscale(bin: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    execFile(bin, ["status", "--json"], { timeout: 4000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
+      // Parado ou sem login, o status sai com erro mas ainda imprime o JSON.
+      resolve(stdout && stdout.trim().startsWith("{") ? stdout : err ? null : stdout);
+    });
+  });
+}
+
+// So le: nunca liga, desliga nem loga o Tailscale.
+export async function tailscaleInfo(): Promise<TailscaleInfo & { installed: boolean }> {
+  const ifaceIps = tailscaleAddresses(os.networkInterfaces());
+  for (const bin of TAILSCALE_CLI) {
+    if (path.isAbsolute(bin) && !fs.existsSync(bin)) continue;
+    const out = await runTailscale(bin);
+    if (out === null) continue;
+    try {
+      const st = parseTailscaleStatus(JSON.parse(out));
+      if (st) return { ...st, ips: st.ips.length ? st.ips : ifaceIps, installed: true };
+    } catch {
+      /* saida que nao e JSON: tenta o proximo */
+    }
+  }
+  // Sem o programa, mas com a interface de pe (instalacao fora do padrao).
+  return { state: ifaceIps.length ? "running" : "unknown", dnsName: "", ips: ifaceIps, installed: ifaceIps.length > 0 };
+}
+
+export async function webState(): Promise<WebState> {
   const config = readConfig();
   const running = !!server;
   const t = loadToken();
-  const hosts = running && t ? ["localhost", ...(config.lan ? lanAddresses(os.networkInterfaces()) : [])] : [];
-  return { config, running, urls: hosts.map((h) => panelUrl(h, config.port, t)), ...(lastError ? { erro: lastError } : {}) };
+  const ts = config.access === "tailscale" ? await tailscaleInfo() : undefined;
+  let hosts: string[] = [];
+  if (running && t) {
+    if (config.access === "lan") hosts = ["localhost", ...lanAddresses(os.networkInterfaces()).filter((ip) => !isTailscaleIp(ip))];
+    else if (config.access === "tailscale") hosts = ["localhost", ...(ts?.dnsName ? [ts.dnsName] : []), ...(ts?.ips ?? [])];
+    else hosts = ["localhost"];
+  }
+  return { config, running, urls: hosts.map((h) => panelUrl(h, config.port, t)), ...(ts ? { tailscale: ts } : {}), ...(lastError ? { erro: lastError } : {}) };
 }
 
 export async function startWeb(d: WebDepsMain): Promise<void> {
@@ -121,7 +176,7 @@ export async function setWeb(raw: unknown): Promise<WebState> {
 }
 
 // Token novo: todo aparelho que ja tinha o link perde o acesso na hora.
-export function renewWebToken(): WebState {
+export function renewWebToken(): Promise<WebState> {
   try {
     saveNewToken();
     lastError = "";

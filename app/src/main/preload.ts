@@ -145,7 +145,7 @@ contextBridge.exposeInMainWorld("sro", {
         .then((r) => ipcRenderer.send("web:result", id, r));
     }),
   webGet: () => ipcRenderer.invoke("web:get"),
-  webSet: (cfg: { enabled: boolean; lan: boolean; port: number }) => ipcRenderer.invoke("web:set", cfg),
+  webSet: (cfg: { enabled: boolean; access: "local" | "lan" | "tailscale"; port: number }) => ipcRenderer.invoke("web:set", cfg),
   webNewToken: () => ipcRenderer.invoke("web:newtoken"),
   onLog: (cb: (msg: string) => void) =>
     ipcRenderer.on("sro:log", (_e, m: string) => cb(m)),
