@@ -136,6 +136,17 @@ contextBridge.exposeInMainWorld("sro", {
   autoLogin: () => ipcRenderer.invoke("engine:autologin"),
   stopLogin: () => ipcRenderer.invoke("engine:loginstop"),
   uiLog: (m: string) => ipcRenderer.send("ui:log", m),
+  // Painel web (main/web.ts): status desta tela, comando vindo da web e a configuracao.
+  webStatus: (s: unknown) => ipcRenderer.send("web:status", s),
+  onWebCommand: (cb: (action: "start" | "stop") => Promise<{ ok: boolean; erro?: string }>) =>
+    ipcRenderer.on("web:command", (_e, id: number, action: "start" | "stop") => {
+      void cb(action)
+        .catch((e: unknown) => ({ ok: false, erro: String(e) }))
+        .then((r) => ipcRenderer.send("web:result", id, r));
+    }),
+  webGet: () => ipcRenderer.invoke("web:get"),
+  webSet: (cfg: { enabled: boolean; lan: boolean; port: number }) => ipcRenderer.invoke("web:set", cfg),
+  webNewToken: () => ipcRenderer.invoke("web:newtoken"),
   onLog: (cb: (msg: string) => void) =>
     ipcRenderer.on("sro:log", (_e, m: string) => cb(m)),
   // Atualizacao pelos Releases (ver main/updater.ts).
